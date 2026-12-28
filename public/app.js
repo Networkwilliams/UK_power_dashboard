@@ -1,4 +1,5 @@
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
+import { icon, addIcons } from '/icons.js';
 
 const FUELS = { wind: 'Wind', gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', solar: 'Solar', hydro: 'Hydro', storage: 'Storage', imports: 'Imports', other: 'Other' };
 const css = getComputedStyle(document.documentElement);
@@ -36,6 +37,7 @@ const map = new maplibregl.Map({
       links: { type: 'geojson', data: none },
       cables: { type: 'geojson', data: none },
       stations: { type: 'geojson', data: none, attribution: 'BMRS data © Elexon Limited' },
+      landings: { type: 'geojson', data: none },
       cuts: { type: 'geojson', data: none },
     },
     layers: [
@@ -52,6 +54,9 @@ const map = new maplibregl.Map({
       { id: 'cables-hit', type: 'line', source: 'cables', paint: { 'line-width': 14, 'line-opacity': 0 } },
       { id: 'halo', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-blur': 1, 'circle-opacity': 0.42, 'circle-radius': lightSize(3.1, 3.5) } },
       { id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-radius': lightSize(1, 1.3) } },
+      { id: 'plugs', type: 'symbol', source: 'landings', layout: { 'icon-image': 'icon-imports', 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 0.9] } },
+      // Where badges would overlap, the bigger station wins and the rest stay as lights until you zoom in.
+      { id: 'badges', type: 'symbol', source: 'stations', layout: { 'icon-image': ['concat', 'icon-', ['get', 'fuel']], 'symbol-sort-key': ['-', 0, ['get', 'mw']], 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.46, 45, 0.95], 9, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.8, 45, 1.5]] } },
       { id: 'cuts', type: 'circle', source: 'cuts', layout: { visibility: 'none' }, paint: { 'circle-radius': ['interpolate', ['linear'], ['get', 'customers'], 0, 5, 1000, 16], 'circle-color': '#ff5a52', 'circle-opacity': 0.2, 'circle-stroke-color': '#ff7a70', 'circle-stroke-width': 1.5 } },
     ],
   },
@@ -70,19 +75,21 @@ const card = {
     const s = snap.stations.list.find((x) => x.id === p.id);
     if (!s) return '';
     const told = s.units.some((u) => u.instructed);
-    return `<b>${esc(s.name)}</b><p><span class="dot" style="--c:${COLOUR[s.fuel]}"></span>${FUELS[s.fuel]}, ${power(s.mw)} now</p>
+    return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} now</p>
       <p class="quiet">Planned ${power(s.plan)}${s.capacity ? `, capacity ${power(s.capacity)}` : ''}</p>
       ${told ? `<p class="quiet">Under control room instruction${s.mw < s.plan ? ': turned down' : s.mw > s.plan ? ': turned up' : ''}</p>` : ''}
       ${s.placed === 'dictionary' ? '' : `<p class="quiet">Position set by ${esc(s.placed)}</p>`}`;
   },
-  'cables-hit': (p) => `<b>${esc(p.name)}</b><p>${p.mw >= 0 ? 'Importing' : 'Exporting'} ${power(Math.abs(p.mw))} ${p.mw >= 0 ? 'from' : 'to'} ${esc(p.country)}</p>`,
+  'cables-hit': (p) => `<b>${esc(p.name)}</b><p style="--c:${COLOUR.imports}">${icon('imports')}${p.mw >= 0 ? 'Importing' : 'Exporting'} ${power(Math.abs(p.mw))} ${p.mw >= 0 ? 'from' : 'to'} ${esc(p.country)}</p>`,
   cuts: (p) => `<b>${p.planned ? 'Planned work' : 'Power cut'}</b><p>${esc(p.area)}: about ${p.customers} customer${p.customers === 1 ? '' : 's'}</p><p class="quiet">${esc(p.source)}, since ${esc(String(p.since ?? '').slice(0, 16).replace('T', ' '))}</p>`,
   'lines-hit': (p) => {
     const f = snap?.flow?.lines.find((l) => l[0] === p.i);
     return f ? `<b>${p.kv} kV line</b><p>About ${power(Math.abs(f[1]))} in our model</p><p class="quiet">${f[2].map(([k, v]) => `${FUELS[k]} ${Math.round(v * 100)}%`).join(', ')}. An illustration, not a measurement.</p>` : '';
   },
 };
-const HIT = ['cuts', 'stations', 'cables-hit', 'lines-hit'];
+card.badges = card.stations;
+card.plugs = card['cables-hit'];
+const HIT = ['cuts', 'badges', 'plugs', 'stations', 'cables-hit', 'lines-hit'];
 const inspect = (e) => {
   const hits = map.queryRenderedFeatures(e.point, { layers: HIT });
   const hit = HIT.map((id) => hits.find((f) => f.layer.id === id)).find(Boolean);
@@ -98,7 +105,7 @@ map.on('click', inspect);
 const shown = (name) => document.querySelector(`[data-layer="${name}"]`).checked;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
-  const parts = { stations: ['stations', 'halo'], cuts: ['cuts'], flow: ['lines-glow', 'links'] }[layer] ?? [];
+  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], flow: ['lines-glow', 'links'] }[layer] ?? [];
   for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
   redraw = true;
 });
@@ -197,7 +204,7 @@ map.on('resize', resize);
 function mixTable(n) {
   const rows = Object.entries({ ...n.mix, imports: Math.max(0, n.netImports) }).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const total = rows.reduce((s, r) => s + r[1], 0), max = rows[0]?.[1] || 1;
-  $('mix').tBodies[0].innerHTML = rows.map(([f, v]) => `<tr style="--c:${COLOUR[f]}"><th scope="row"><span class="dot"></span>${f === 'imports' ? 'Net imports' : FUELS[f]}</th>
+  $('mix').tBodies[0].innerHTML = rows.map(([f, v]) => `<tr style="--c:${COLOUR[f]}"><th scope="row">${icon(f)}${f === 'imports' ? 'Net imports' : FUELS[f]}</th>
     <td class="bar"><i style="width:${(v / max) * 100}%"></i></td><td>${gw(v)}</td><td style="padding-left:12px">${Math.round((v / total) * 100)}%</td></tr>`).join('');
   return { rows, total };
 }
@@ -245,6 +252,7 @@ function render() {
   map.getSource('stations').setData(points((snap.stations?.list ?? []).filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
   map.getSource('cuts').setData(points(snap.cuts ?? [], ({ lat, lon, ...p }) => p));
   map.getSource('cables').setData(lines(snap.interconnectors ?? [], (c) => [c.at, c.far], (c) => ({ name: c.name, country: c.country, mw: c.mw })));
+  map.getSource('landings').setData(points((snap.interconnectors ?? []).map((c) => ({ ...c, lon: c.at[0], lat: c.at[1] })), (c) => ({ name: c.name, country: c.country, mw: c.mw })));
   map.getSource('links').setData(lines(snap.flow?.links ?? [], (l) => [l.from, l.to], (l) => ({ fuel: l.fuel })));
   if (grid) {
     const on = new Map((snap.flow?.lines ?? []).map((l) => [l[0], l]));
@@ -273,6 +281,7 @@ async function refresh() {
   }
   setTimeout(refresh, snap?.national && snap?.stations ? 60_000 : 5_000);
 }
+map.on('styleimagemissing', () => {}); // badges arrive a moment after the map does
 map.on('load', async () => {
   resize();
   const towns = await getJson('/data/towns.json');
@@ -284,4 +293,6 @@ map.on('load', async () => {
   }
   requestAnimationFrame(frame);
   refresh();
+  // Blades turn faster when Britain is getting more from the wind (20 GW is a very windy day).
+  await addIcons(map, COLOUR, '#0a1320', { pace: () => Math.min(1, (snap?.national?.mix.wind ?? 0) / 20_000), still: () => still.matches });
 });
