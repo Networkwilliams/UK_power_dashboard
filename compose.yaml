@@ -1,0 +1,8 @@
+services:
+  grid:
+    build: .
+    restart: unless-stopped
+    ports: ["8050:8050"]
+    volumes: ["grid-cache:/app/cache"]
+volumes:
+  grid-cache:

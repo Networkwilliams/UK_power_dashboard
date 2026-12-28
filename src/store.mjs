@@ -1,0 +1,152 @@
+// Polls every feed on its own schedule and assembles the snapshot the map reads.
+import { readFileSync, existsSync } from 'node:fs';
+import { mkdir, writeFile, rename } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import * as sources from './sources.mjs';
+import { buildIndex, stationOutput } from './stations.mjs';
+import { deriveUnits } from './output.mjs';
+import { INTERCONNECTORS } from './interconnectors.mjs';
+import { prepare, powerFlow } from './flow.mjs';
+import { downloadGrid } from './grid.mjs';
+
+const MIN = 60_000;
+const towns = JSON.parse(readFileSync(new URL('../data/towns.json', import.meta.url)));
+
+// every: how often to ask. stale: how old the newest reading may get before
+// /api/status calls the feed late, allowing for each source's usual delay.
+export const FEEDS = {
+  fuel: { label: 'Generation and interconnectors', source: 'Elexon', every: 2 * MIN, stale: 20 * MIN, kind: 'measured' },
+  frequency: { label: 'Grid frequency', source: 'Elexon', every: MIN, stale: 10 * MIN, kind: 'measured' },
+  units: { label: 'Power station output', source: 'Elexon', every: MIN, stale: 10 * MIN, kind: 'derived' },
+  register: { label: 'Unit register', source: 'Elexon', every: 24 * 60 * MIN, stale: 72 * 60 * MIN, kind: 'reference' },
+  price: { label: 'System price', source: 'Elexon', every: 10 * MIN, stale: 150 * MIN, kind: 'measured' },
+  carbon: { label: 'Regional carbon intensity', source: 'Carbon Intensity API', every: 10 * MIN, stale: 90 * MIN, kind: 'estimated' },
+  solar: { label: 'Solar output', source: 'Sheffield Solar', every: 10 * MIN, stale: 120 * MIN, kind: 'estimated' },
+  embeddedWind: { label: 'Small wind farms', source: 'NESO', every: 30 * MIN, stale: 180 * MIN, kind: 'estimated' },
+  weather: { label: 'Wind and cloud', source: 'Open-Meteo', every: 30 * MIN, stale: 120 * MIN, kind: 'modelled' },
+  cutsNationalGrid: { label: 'Power cuts: Midlands, South West, S Wales', source: 'National Grid', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+  cutsUkpn: { label: 'Power cuts: London, South East, East', source: 'UK Power Networks', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+};
+
+export class Store {
+  constructor({ gridFile, feeds = sources, log = console } = {}) {
+    Object.assign(this, { gridFile, fetchers: feeds, log });
+    this.data = {};
+    this.state = Object.fromEntries(Object.keys(FEEDS).map((k) => [k, { ok: null, error: null, tried: null }]));
+    this.index = buildIndex();
+    this.grid = null; this.net = null; this.gridError = null;
+    this.timers = [];
+  }
+
+  async poll(name) {
+    const state = this.state[name];
+    state.tried = Date.now();
+    try {
+      this.data[name] = await this.fetchers[name](Date.now());
+      state.ok = true; state.error = null;
+      if (name === 'register') this.index = buildIndex(this.data.register.units);
+      this.cache = null;
+    } catch (err) {
+      // Keep the last good reading; its age tells the reader how old it is.
+      state.ok = false; state.error = err.message;
+      this.log.warn(`[${name}] ${err.message}`);
+    }
+  }
+
+  async start() {
+    const loop = (name, every) => {
+      const run = async () => {
+        await this.poll(name);
+        // A failed daily feed should not wait a day to try again.
+        const wait = this.state[name].ok ? every : Math.min(every, 5 * MIN);
+        this.timers.push(setTimeout(run, wait * (0.95 + Math.random() * 0.1)));
+      };
+      return run();
+    };
+    this.ready = Promise.all(Object.entries(FEEDS).map(([k, f]) => loop(k, f.every)));
+    await this.loadGrid();
+  }
+
+  stop() { this.stopped = true; this.timers.forEach(clearTimeout); }
+
+  setGrid(grid) { this.grid = grid; this.net = prepare(grid); this.cache = null; }
+
+  async loadGrid(force = false) {
+    if (!force && this.gridFile && existsSync(this.gridFile)) {
+      this.setGrid(JSON.parse(readFileSync(this.gridFile)));
+      return;
+    }
+    try {
+      this.log.info('[grid] downloading transmission lines from OpenStreetMap (first start only)…');
+      const grid = await downloadGrid();
+      this.setGrid(grid); this.gridError = null;
+      await mkdir(dirname(this.gridFile), { recursive: true });
+      await writeFile(this.gridFile + '.tmp', JSON.stringify(grid));
+      await rename(this.gridFile + '.tmp', this.gridFile);
+      this.log.info(`[grid] ${grid.edges.length} lines, ${grid.nodes.length} substations and junctions`);
+    } catch (err) {
+      this.gridError = err.message;
+      this.log.warn(`[grid] ${err.message}; retrying in 30 minutes`);
+      if (!this.stopped) this.timers.push(setTimeout(() => this.loadGrid(), 30 * MIN));
+    }
+  }
+
+  snapshot(now = Date.now()) {
+    if (this.cache && now - this.cache.t < 20_000) return this.cache.value;
+    const d = this.data;
+    const value = { time: new Date(now).toISOString(), sample: this.sample ?? false };
+    const when = (x) => (x ? new Date(x.at).toISOString() : null);
+
+    if (d.fuel) {
+      const v = d.fuel.values;
+      const g = (...codes) => codes.reduce((s, c) => s + (v[c] ?? 0), 0);
+      const cables = Object.entries(INTERCONNECTORS).filter(([c]) => c in v).map(([code, i]) => ({ code, ...i, mw: v[code] }));
+      const net = cables.reduce((s, c) => s + c.mw, 0);
+      const mix = {
+        wind: g('WIND') + (d.embeddedWind?.mw ?? 0), gas: g('CCGT', 'OCGT'), nuclear: g('NUCLEAR'), solar: d.solar?.mw ?? 0,
+        biomass: g('BIOMASS'), hydro: g('NPSHYD'), storage: Math.max(0, g('PS')), other: g('COAL', 'OIL', 'OTHER'),
+      };
+      for (const k in mix) mix[k] = Math.round(mix[k]);
+      const generation = Object.values(mix).reduce((a, b) => a + b, 0);
+      value.national = {
+        at: when(d.fuel), mix, generation, netImports: net, pumping: Math.max(0, -g('PS')),
+        demand: Math.round(generation + net - Math.max(0, -g('PS'))),
+        embeddedWind: d.embeddedWind ? Math.round(d.embeddedWind.mw) : null,
+      };
+      value.interconnectors = cables;
+    }
+    if (d.frequency) value.frequency = { at: when(d.frequency), hz: d.frequency.series.at(-1)[1], series: d.frequency.series };
+    if (d.price) value.price = { at: when(d.price), gbpPerMWh: d.price.gbpPerMWh };
+    if (d.carbon) value.carbon = { at: when(d.carbon), regions: d.carbon.regions };
+    if (d.weather) value.weather = { at: when(d.weather), points: d.weather.points };
+    const cuts = [d.cutsNationalGrid, d.cutsUkpn].filter(Boolean);
+    if (cuts.length) value.cuts = cuts.flatMap((c) => c.cuts);
+
+    // Plans cover one half hour; never read them past their end.
+    if (d.units && now - d.units.at < 30 * MIN) {
+      const t = Math.min(now, d.units.at + 5 * MIN);
+      const { stations, unplaced, turnedDownWind } = stationOutput(deriveUnits(d.units.plans, d.units.acceptances, t), this.index);
+      value.stations = { at: new Date(t).toISOString(), list: stations, unplaced: unplaced.slice(0, 50), unplacedMw: unplaced.reduce((s, u) => s + u.mw, 0), turnedDownWind };
+      if (this.net) {
+        const feed = [
+          ...stations.map((s) => ({ lon: s.lon, lat: s.lat, mw: s.mw, fuel: s.fuel })),
+          ...(value.interconnectors ?? []).map((c) => ({ lon: c.at[0], lat: c.at[1], mw: c.mw, fuel: 'imports' })),
+        ];
+        value.flow = powerFlow(this.net, feed, towns);
+      }
+    }
+    this.cache = { t: now, value };
+    return value;
+  }
+
+  status(now = Date.now()) {
+    const feeds = Object.entries(FEEDS).map(([name, f]) => {
+      const at = this.data[name]?.at ?? null;
+      const age = at === null ? null : Math.max(0, now - at);
+      const status = this.state[name].tried === null || (at === null && this.state[name].ok === null) ? 'starting'
+        : at === null ? 'down' : age > f.stale ? 'late' : 'ok';
+      return { name, label: f.label, source: f.source, kind: f.kind, status, newest: at && new Date(at).toISOString(), ageSeconds: age === null ? null : Math.round(age / 1000), error: this.state[name].error };
+    });
+    return { feeds, grid: this.grid ? { status: 'ok', built: this.grid.built, lines: this.grid.edges.length } : { status: this.gridError ? 'down' : 'starting', error: this.gridError } };
+  }
+}

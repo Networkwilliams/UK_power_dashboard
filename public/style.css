@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light;
+  --sea: #dfe8e6; --paper: #fbfaf5; --ink: #1c2b29; --quiet: #5b6a67; --rule: #d9dcd3; --accent: #1d5c52;
+  --wind: #257de0; --gas: #f47230; --nuclear: #6a4ce2; --solar: #f2a600; --biomass: #008a17; --hydro: #00b894;
+  --storage: #ee7fac; --imports: #6d7876; --other: #a39a86;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI", Candara, sans-serif; color: var(--ink); background: var(--sea); overflow: hidden; }
+#map, #flow { position: fixed; inset: 0 0 0 372px; }
+#map { position: fixed !important; }
+#flow { pointer-events: none; width: calc(100% - 372px); height: 100%; }
+#panel { position: fixed; inset: 0 auto 0 0; width: 372px; overflow-y: auto; background: var(--paper); border-right: 1px solid var(--rule); padding: 20px 22px 32px; }
+.brand { margin: 0 0 14px; font-weight: 600; color: var(--accent); }
+#sample { margin-left: 8px; padding: 2px 8px; border-radius: 4px; background: #7a2e12; color: #fff; font-size: 13px; }
+h1 { margin: 0 0 6px; font-size: 25px; line-height: 1.2; font-weight: 600; text-wrap: balance; }
+h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+section { padding: 16px 0; border-top: 1px solid var(--rule); }
+header { padding-bottom: 16px; }
+.quiet { color: var(--quiet); font-size: 13.5px; font-weight: 400; }
+p { margin: 0 0 8px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+td, th { padding: 3px 0; text-align: right; font-weight: 400; white-space: nowrap; }
+th { text-align: left; }
+#mix th { width: 104px; }
+#mix td.bar { width: 100%; padding: 0 10px; }
+#mix i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--c); min-width: 1px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 7px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
+.tiles span { display: block; color: var(--quiet); font-size: 13.5px; }
+.tiles b { font-size: 20px; font-weight: 600; }
+#hz { float: right; font-variant-numeric: tabular-nums; }
+#freq { position: relative; }
+#freq svg { display: block; width: 100%; height: 84px; overflow: visible; }
+#freq text { font-size: 11px; fill: var(--quiet); }
+#freq output { position: absolute; top: -4px; padding: 1px 6px; background: var(--ink); color: #fff; border-radius: 4px; font-size: 12px; pointer-events: none; transform: translateX(-50%); white-space: nowrap; }
+details { border-top: 1px solid var(--rule); padding: 11px 0; }
+summary { cursor: pointer; font-weight: 600; }
+summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+details table, details p { margin-top: 8px; font-size: 14px; }
+#feeds th { white-space: normal; padding-right: 10px; }
+#feeds small { display: block; color: var(--quiet); font-size: 13px; }
+.bad { color: #a3261a; font-weight: 600; }
+#layers { position: fixed; top: 14px; left: 388px; display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 8px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); }
+#layers legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+#layers label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+#layers input { accent-color: var(--accent); margin: 0; }
+.town { font-size: 13px; color: #40504d; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; pointer-events: none; white-space: nowrap; }
+.maplibregl-popup-content { padding: 11px 14px; border-radius: 6px; font: inherit; color: var(--ink); background: var(--paper); }
+.maplibregl-popup-content b { display: block; font-size: 16px; }
+.maplibregl-popup-content p { margin: 2px 0 0; }
+@media (max-width: 760px) {
+  #map { inset: 0 0 46% 0; height: 54%; }
+  #flow { inset: 0; width: 100%; height: 54%; }
+  #panel { inset: 54% 0 0 0; width: auto; border-right: 0; border-top: 1px solid var(--rule); }
+  #layers { left: 10px; right: 54px; top: 10px; padding: 7px 11px; }
+}

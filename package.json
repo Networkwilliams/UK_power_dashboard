@@ -1,0 +1,17 @@
+{
+  "name": "gb-grid-live",
+  "version": "0.1.0",
+  "description": "A self-hosted live map of Britain's electricity grid, built from open data.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "demo": "node src/server.mjs --demo",
+    "test": "node --test",
+    "grid": "node scripts/build-grid.mjs",
+    "check": "node scripts/check-feeds.mjs"
+  },
+  "dependencies": { "maplibre-gl": "^6.23.1" }
+}

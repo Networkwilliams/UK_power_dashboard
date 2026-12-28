@@ -1,0 +1,7 @@
+[
+  {"id":"m-hornsea2","name":"Hornsea 2","lon":1.69,"lat":53.94,"fuel":"WIND","units":["HOWBO-1","HOWBO-2","HOWBO-3"]},
+  {"id":"m-moraywest","name":"Moray West","lon":-3.0,"lat":58.1,"fuel":"WIND","units":["MOWWO-1"]},
+  {"id":"m-viking","name":"Viking","lon":-1.28,"lat":60.26,"fuel":"WIND","units":["VKNGW-1"]},
+  {"id":"m-nng","name":"Neart na Gaoithe","lon":-2.25,"lat":56.27,"fuel":"WIND","units":["NNGAO-1"]},
+  {"id":"m-doggera","name":"Dogger Bank A","lon":1.9,"lat":54.75,"fuel":"WIND","units":["DBAWO-1"]}
+]
