@@ -2,6 +2,10 @@
 
 A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts.
 
+![The map on live data: glowing power stations across England and Wales, with light moving along the transmission lines, and a side panel showing wind meeting 64% of demand](docs/screenshot.png)
+
+*Live data at 23:30 on 28 December 2026, with the wind and power cuts layers on.*
+
 ## Run it
 
 Needs Node 22 or newer. No API keys or accounts.
