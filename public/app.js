@@ -16,32 +16,50 @@ let snap = null, grid = null;
 
 /* ---------- map ---------- */
 const byFuel = ['match', ['get', 'fuel'], ...Object.entries(COLOUR).flat(), COLOUR.other];
+const lines = (list, coords, props) => ({ type: 'FeatureCollection', features: list.map((x, i) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords(x) }, properties: props(x, i) })) });
+// Radius follows the square root of output, so the area of a light is its power.
+const lightSize = (k, min) => ['interpolate', ['exponential', 1.5], ['zoom'],
+  4.5, ['max', min, ['*', 0.21 * k, ['sqrt', ['get', 'mw']]]],
+  7, ['max', min * 1.4, ['*', 0.4 * k, ['sqrt', ['get', 'mw']]]],
+  11, ['max', min * 2, ['*', 0.9 * k, ['sqrt', ['get', 'mw']]]]];
+const small = matchMedia('(max-width: 760px)');
 const map = new maplibregl.Map({
   container: 'map',
   hash: 'view', // links look like #view=zoom/lat/lng
-  center: [-2.6, 54.4], zoom: 5.1, minZoom: 4, maxZoom: 12, dragRotate: false,
+  center: small.matches ? [-3, 54.6] : [-2.2, 54.9], zoom: small.matches ? 4.3 : 5.15, minZoom: 3.8, maxZoom: 12, dragRotate: false,
   attributionControl: false,
   style: {
     version: 8,
     sources: {
       land: { type: 'geojson', data: '/data/land.json' },
       lines: { type: 'geojson', data: none, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
+      links: { type: 'geojson', data: none },
       cables: { type: 'geojson', data: none },
       stations: { type: 'geojson', data: none, attribution: 'BMRS data © Elexon Limited' },
       cuts: { type: 'geojson', data: none },
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': css.getPropertyValue('--sea').trim() } },
-      { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#fbfaf5', '#eeefe8'], 'fill-outline-color': '#aab5b0' } },
-      { id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['match', ['get', 'kv'], 400, '#7f8e8a', '#aab5b0'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 9, 2], 'line-opacity': 0.75 } },
+      { id: 'coast-glow', type: 'line', source: 'land', paint: { 'line-color': '#2c5673', 'line-width': 9, 'line-blur': 9, 'line-opacity': 0.3 } },
+      { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#101b2a', '#0b1420'] } },
+      { id: 'coast', type: 'line', source: 'land', paint: { 'line-color': ['match', ['get', 'iso'], 'GBR', '#35506a', '#1f3245'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 1.4] } },
+      { id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4d6880', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 1.3], 'line-opacity': ['match', ['get', 'kv'], 400, 0.7, 0.45] } },
+      // A soft band under each line: wider and brighter where the model puts more power.
+      { id: 'lines-glow', type: 'line', source: 'lines', filter: ['>', ['get', 'mw'], 0], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': byFuel, 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 4, 9, 9], 'line-opacity': ['interpolate', ['linear'], ['get', 'mw'], 0, 0.05, 3000, 0.36], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['get', 'mw'], 0, 2, 4000, 9], 9, ['interpolate', ['linear'], ['get', 'mw'], 0, 5, 4000, 22]] } },
+      { id: 'links', type: 'line', source: 'links', paint: { 'line-color': byFuel, 'line-width': 0.8, 'line-opacity': 0.3 } },
+      { id: 'cables', type: 'line', source: 'cables', paint: { 'line-color': COLOUR.imports, 'line-width': 0.9, 'line-opacity': 0.35 } },
       { id: 'lines-hit', type: 'line', source: 'lines', paint: { 'line-width': 12, 'line-opacity': 0 } },
-      { id: 'cables', type: 'line', source: 'cables', paint: { 'line-color': COLOUR.imports, 'line-width': ['interpolate', ['linear'], ['abs', ['get', 'mw']], 0, 1, 2000, 4], 'line-dasharray': [2, 1.5] } },
       { id: 'cables-hit', type: 'line', source: 'cables', paint: { 'line-width': 14, 'line-opacity': 0 } },
-      { id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-opacity': 0.82, 'circle-stroke-color': '#fbfaf5', 'circle-stroke-width': 1, 'circle-radius': ['interpolate', ['exponential', 1.4], ['zoom'], 5, ['*', 0.24, ['sqrt', ['get', 'mw']]], 10, ['*', 0.85, ['sqrt', ['get', 'mw']]]] } },
-      { id: 'cuts', type: 'circle', source: 'cuts', layout: { visibility: 'none' }, paint: { 'circle-radius': ['interpolate', ['linear'], ['get', 'customers'], 0, 5, 1000, 16], 'circle-color': '#a3261a', 'circle-opacity': 0.25, 'circle-stroke-color': '#a3261a', 'circle-stroke-width': 2 } },
+      { id: 'halo', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-blur': 1, 'circle-opacity': 0.42, 'circle-radius': lightSize(3.1, 3.5) } },
+      { id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-radius': lightSize(1, 1.3) } },
+      { id: 'cuts', type: 'circle', source: 'cuts', layout: { visibility: 'none' }, paint: { 'circle-radius': ['interpolate', ['linear'], ['get', 'customers'], 0, 5, 1000, 16], 'circle-color': '#ff5a52', 'circle-opacity': 0.2, 'circle-stroke-color': '#ff7a70', 'circle-stroke-width': 1.5 } },
     ],
   },
 });
+// The panel floats over the map, so centre the view on what it leaves uncovered.
+const pad = () => map.setPadding(small.matches ? { left: 0, bottom: innerHeight * 0.44 } : { left: 372, bottom: 0 });
+pad();
+small.addEventListener('change', pad);
 map.touchZoomRotate.disableRotation();
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 map.addControl(new maplibregl.AttributionControl({ compact: true }));
@@ -80,7 +98,8 @@ map.on('click', inspect);
 const shown = (name) => document.querySelector(`[data-layer="${name}"]`).checked;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
-  if (layer === 'stations' || layer === 'cuts') map.setLayoutProperty(layer, 'visibility', e.target.checked ? 'visible' : 'none');
+  const parts = { stations: ['stations', 'halo'], cuts: ['cuts'], flow: ['lines-glow', 'links'] }[layer] ?? [];
+  for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
   redraw = true;
 });
 
@@ -95,26 +114,47 @@ function resize() {
   ctx.setTransform(d, 0, 0, d, 0, 0);
   redraw = true;
 }
-/** Screen positions of each line that carries power. Redone only when the view or data changes. */
+/** One soft dot per fuel, drawn once and stamped many times. */
+const LIGHT = Object.fromEntries(Object.entries(COLOUR).map(([f, c]) => {
+  const dot = document.createElement('canvas'), g = dot.getContext('2d');
+  dot.width = dot.height = 48;
+  const glow = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+  glow.addColorStop(0, '#fff'); glow.addColorStop(0.16, c); glow.addColorStop(0.32, `${c}77`); glow.addColorStop(1, `${c}00`);
+  g.fillStyle = glow; g.fillRect(0, 0, 48, 48);
+  return [f, dot];
+}));
+/** Everything that carries power: transmission lines, farms joining them, cables abroad. */
+function routes() {
+  const out = [];
+  if (grid && snap?.flow) {
+    for (const [i, mw, mix] of snap.flow.lines) out.push({ path: grid.edges[i].path, mw, mix, i });
+    snap.flow.links.forEach((l, k) => out.push({ path: [l.from, l.to], mw: l.mw, mix: [[l.fuel, 1]], i: k + 0.5 }));
+  }
+  // `far` is the other country, so an import runs far -> at.
+  (snap?.interconnectors ?? []).forEach((c, k) => { if (c.mw) out.push({ path: [c.far, c.at], mw: c.mw, mix: [['imports', 1]], i: k + 0.25 }); });
+  return out;
+}
+/** Screen positions of each route. Redone only when the view or data changes. */
 function project() {
   redraw = false; paths = [];
-  if (!grid || !snap?.flow || !shown('flow')) return;
+  if (!snap || !shown('flow')) return;
   const { clientWidth: w, clientHeight: h } = map.getContainer();
-  for (const [i, mw, mix] of snap.flow.lines) {
-    let pts = grid.edges[i].path.map((p) => map.project(p));
-    if (!pts.some((p) => p.x > -60 && p.x < w + 60 && p.y > -60 && p.y < h + 60)) continue;
+  const near = Math.min(1.8, Math.max(0.8, 0.8 + (map.getZoom() - 5) * 0.22));
+  for (const { path, mw, mix, i } of routes()) {
+    let pts = path.map((p) => map.project(p));
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    if (Math.max(...xs) < -40 || Math.min(...xs) > w + 40 || Math.max(...ys) < -40 || Math.min(...ys) > h + 40) continue;
     if (mw < 0) pts = pts.reverse();
     const at = [0];
     for (let k = 1; k < pts.length; k++) at.push(at[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y));
-    const len = at.at(-1);
     // Square root, so small lines still move and big ones do not blur.
-    const strength = Math.sqrt(Math.abs(mw) / 1000);
-    const gap = Math.max(9, 26 - strength * 9);
-    paths.push({ pts, at, len, mix, speed: 9 + strength * 16, gap, size: 1.1 + strength * 0.7, seed: (i * 0.618) % 1 });
+    const strength = Math.min(2.2, Math.sqrt(Math.abs(mw) / 1000));
+    paths.push({ pts, at, len: at.at(-1), mix, speed: 8 + strength * 15, gap: Math.max(6.5, 17 - strength * 6) * near, size: (2.7 + strength * 1.5) * near, seed: (i * 0.618) % 1 });
   }
 }
 const pick = (mix, u) => { let s = 0; for (const [f, v] of mix) if (u < (s += v)) return f; return mix[0]?.[0] ?? 'other'; };
 function drawFlow(time) {
+  ctx.globalCompositeOperation = 'lighter';
   for (const p of paths) {
     if (p.len < 3) continue;
     const shift = (time * p.speed) / p.gap + p.seed;
@@ -123,15 +163,14 @@ function drawFlow(time) {
       let k = 1;
       while (p.at[k] < d) k++;
       const u = (d - p.at[k - 1]) / (p.at[k] - p.at[k - 1] || 1), [a, b] = [p.pts[k - 1], p.pts[k]];
-      ctx.fillStyle = COLOUR[pick(p.mix, (((n * 0.618034 + p.seed) % 1) + 1) % 1)];
-      ctx.beginPath();
-      ctx.arc(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, p.size, 0, 7);
-      ctx.fill();
+      const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u;
+      ctx.drawImage(LIGHT[pick(p.mix, (((n * 0.618034 + p.seed) % 1) + 1) % 1)] ?? LIGHT.other, x - p.size, y - p.size, p.size * 2, p.size * 2);
     }
   }
+  ctx.globalCompositeOperation = 'source-over';
 }
 function drawWind() {
-  ctx.strokeStyle = '#2f5f58'; ctx.lineWidth = 1.6; ctx.globalAlpha = 0.65;
+  ctx.strokeStyle = '#9fc4d8'; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.5;
   for (const w of snap.weather.points) {
     const p = map.project([w.lon, w.lat]), a = ((w.from + 180) * Math.PI) / 180, l = 5 + w.speed * 2;
     const [dx, dy] = [Math.sin(a), -Math.cos(a)], [x, y] = [p.x + dx * l, p.y + dy * l];
@@ -167,8 +206,8 @@ function frequencyChart({ series }) {
   const reach = Math.max(0.1, ...series.map((s) => Math.abs(s[1] - 50))) * 1.05;
   const x = (t) => ((t - t0) / (t1 - t0 || 1)) * W, y = (v) => H / 2 - ((v - 50) / reach) * (H / 2 - 14);
   $('freq').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Frequency between ${Math.min(...series.map((s) => s[1]))} and ${Math.max(...series.map((s) => s[1]))} hertz">
-    <line x1="0" x2="${W}" y1="${y(50)}" y2="${y(50)}" stroke="#aab5b0" vector-effect="non-scaling-stroke"/>
-    <polyline points="${series.map((s) => `${x(s[0]).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="#1d5c52" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <line x1="0" x2="${W}" y1="${y(50)}" y2="${y(50)}" stroke="#35506a" vector-effect="non-scaling-stroke"/>
+    <polyline points="${series.map((s) => `${x(s[0]).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="#dfeaf2" stroke-width="1.75" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
     <text x="0" y="${H}">${clock(t0)}</text><text x="${W}" y="${H}" text-anchor="end">${clock(t1)}</text><text x="${W}" y="${y(50) - 4}" text-anchor="end">50 Hz</text></svg><output hidden></output>`;
   const out = $('freq').querySelector('output');
   $('freq').onpointermove = (e) => {
@@ -205,7 +244,12 @@ function render() {
   }
   map.getSource('stations').setData(points((snap.stations?.list ?? []).filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
   map.getSource('cuts').setData(points(snap.cuts ?? [], ({ lat, lon, ...p }) => p));
-  map.getSource('cables').setData({ type: 'FeatureCollection', features: (snap.interconnectors ?? []).map((c) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: [c.at, c.far] }, properties: { name: c.name, country: c.country, mw: c.mw } })) });
+  map.getSource('cables').setData(lines(snap.interconnectors ?? [], (c) => [c.at, c.far], (c) => ({ name: c.name, country: c.country, mw: c.mw })));
+  map.getSource('links').setData(lines(snap.flow?.links ?? [], (l) => [l.from, l.to], (l) => ({ fuel: l.fuel })));
+  if (grid) {
+    const on = new Map((snap.flow?.lines ?? []).map((l) => [l[0], l]));
+    map.getSource('lines').setData(lines(grid.edges, (e) => e.path, (e, i) => ({ i, kv: e.kv, mw: Math.abs(on.get(i)?.[1] ?? 0), fuel: on.get(i)?.[2][0]?.[0] ?? 'other' })));
+  }
   redraw = true;
 }
 function renderStatus({ feeds, grid: g }) {
@@ -218,10 +262,7 @@ function renderStatus({ feeds, grid: g }) {
 }
 async function refresh() {
   try {
-    if (!grid) {
-      grid = await getJson('/api/grid').catch(() => null);
-      if (grid) map.getSource('lines').setData({ type: 'FeatureCollection', features: grid.edges.map((e, i) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: e.path }, properties: { i, kv: e.kv } })) });
-    }
+    grid ??= await getJson('/api/grid').catch(() => null);
     const [s, status] = await Promise.all([getJson('/api/snapshot'), getJson('/api/status')]);
     snap = s;
     render(); renderStatus(status);

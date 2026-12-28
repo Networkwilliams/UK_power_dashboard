@@ -6,7 +6,7 @@ import * as sources from './sources.mjs';
 import { buildIndex, stationOutput } from './stations.mjs';
 import { deriveUnits } from './output.mjs';
 import { INTERCONNECTORS } from './interconnectors.mjs';
-import { prepare, powerFlow } from './flow.mjs';
+import { prepare, powerFlow, nearest } from './flow.mjs';
 import { downloadGrid } from './grid.mjs';
 
 const MIN = 60_000;
@@ -133,6 +133,12 @@ export class Store {
           ...(value.interconnectors ?? []).map((c) => ({ lon: c.at[0], lat: c.at[1], mw: c.mw, fuel: 'imports' })),
         ];
         value.flow = powerFlow(this.net, feed, towns);
+        // Stations well away from the grid (mostly offshore wind) get a straight
+        // line to the substation the model feeds them into. Not a real route.
+        value.flow.links = stations.filter((s) => s.mw >= 5).flatMap((s) => {
+          const [node, km] = nearest(this.net, [s.lon, s.lat]);
+          return km > 6 && km < 250 ? [{ from: [s.lon, s.lat], to: this.net.nodes[node], mw: s.mw, fuel: s.fuel }] : [];
+        });
       }
     }
     this.cache = { t: now, value };

@@ -39,7 +39,7 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 
 **Station output.** Metered output takes days to be published. The live method is each unit's declared plan (Elexon `PN`), replaced by the control room's latest instruction (`BOALF`) while that runs.
 
-**Power on the lines.** Nobody publishes this live. Stations and imports put power in at the nearest substation, demand takes it out in proportion to town populations, and a DC power flow (`Bθ = P`, with `b = (kV ÷ 400)² ÷ km`) spreads it over the network. Colours use proportional sharing: whatever mix reaches a substation leaves on every line. The model has no line limits, outages or local generation, so treat it as an illustration.
+**Power on the lines.** Nobody publishes this live. Stations and imports put power in at the nearest substation, demand takes it out in proportion to town populations, and a DC power flow (`Bθ = P`, with `b = (kV ÷ 400)² ÷ km`) spreads it over the network. Colours use proportional sharing: whatever mix reaches a substation leaves on every line. Offshore wind farms are joined to their nearest substation by a straight line, which is not the real cable route. The model has no line limits, outages or local generation, so treat it as an illustration.
 
 ## Data sources
 

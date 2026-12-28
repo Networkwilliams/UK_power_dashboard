@@ -35,7 +35,7 @@ export function createApp(store) {
       const file = normalize(join(dir, rel));
       if (!file.startsWith(dir + sep) || !TYPES[extname(file)]) return json(404, { error: 'Not found' });
       if (!files.has(file)) files.set(file, await readFile(file));
-      return send(200, TYPES[extname(file)], files.get(file), 'public, max-age=300');
+      return send(200, TYPES[extname(file)], files.get(file), prefix === '/vendor/' ? 'public, max-age=86400' : 'no-cache');
     } catch (err) {
       if (err.code === 'ENOENT' || err instanceof URIError) return json(404, { error: 'Not found' });
       console.error(err);
