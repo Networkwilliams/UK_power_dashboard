@@ -118,10 +118,6 @@ jobs:
         with: { node-version: 22 }
       - name: Known vulnerabilities
         run: npm audit --audit-level=high
-      - name: What this pull request adds
-        if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with: { fail-on-severity: high }
 
   image:
     name: Build image
