@@ -1,9 +1,14 @@
 services:
   grid:
+    # Published by GitHub Actions after every merge to main. `--build` makes it from this folder instead.
+    image: ghcr.io/networkwilliams/uk_power_dashboard:latest
     build: .
     restart: unless-stopped
     ports: ["8050:8050", "${TLS_PORT:-8443}:${TLS_PORT:-8443}"]
     env_file: [{ path: .env, required: false }]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes: ["grid-cache:/app/cache"]
 volumes:
   grid-cache:

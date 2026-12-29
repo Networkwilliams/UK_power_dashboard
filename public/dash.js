@@ -27,7 +27,7 @@ function card(where, { title, sub, legend = '', wide, draw, note, table, body })
   if (wide) a.className = 'wide';
   a.innerHTML = `<h3>${title}</h3>${sub ? `<p class="sub">${sub}</p>` : ''}${legend}${body ?? ''}${draw ? '<div class="chart"></div>' : ''}${note ? `<p class="note">${note}</p>` : ''}${table ? '<details class="table"><summary>Show the figures</summary><div></div></details>' : ''}`;
   $(where).append(a);
-  if (draw) { const el = a.querySelector('.chart'), go = () => draw(el, title.replace(/<[^>]+>/g, '')); go(); redraw.push(go); }
+  if (draw) { const el = a.querySelector('.chart'), go = () => draw(el, a.querySelector('h3').textContent); go(); redraw.push(go); }
   if (table) {
     const d = a.querySelector('details');
     d.ontoggle = () => { if (d.open) { const [head, rows] = table(); d.querySelector('div').innerHTML = `<table><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`; } };

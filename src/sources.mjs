@@ -396,6 +396,7 @@ export async function cutsSsen(now = Date.now(), get = getJson) {
 export function readSchedule(xml) {
   const units = new Map();
   for (const [row] of xml.matchAll(/<PUB_RTCOperationalSchedule\s[^>]*>/g)) {
+    // eslint-disable-next-line security/detect-non-literal-regexp -- k is always a name written below
     const a = (k) => row.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1];
     const id = a('ResourceName'), mw = num(a('ScheduledQuantity')), start = a('StartTime');
     if (!id?.startsWith('GU_') || mw === null || !start) continue;
@@ -490,6 +491,7 @@ export function readWeatherWarnings(xml, now) {
   const plain = (s = '') => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
   const found = new Map();
   for (const [, item] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    // eslint-disable-next-line security/detect-non-literal-regexp -- n is always a name written below
     const tag = (n) => plain(item.match(new RegExp(`<${n}\\b[^>]*>([\\s\\S]*?)</${n}>`, 'i'))?.[1]);
     const title = tag('title').match(/^(yellow|amber|red) warning of (.+?) affecting (.+)$/i);
     if (!title) continue;

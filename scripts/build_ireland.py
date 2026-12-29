@@ -6,7 +6,9 @@ Ireland (2024-25) and Northern Ireland (2026-27). Places: the Global Power Plant
 Database (WRI, CC BY 4.0) where it has the site, otherwise set by hand to the
 connecting substation, so treat them as good to a few kilometres.
 """
-import json, pathlib, re
+import json
+import pathlib
+import re
 
 # connection point -> lat, lon
 AT = {k.strip(): tuple(map(float, v.split(","))) for k, v in (l.rsplit(":", 1) for l in """

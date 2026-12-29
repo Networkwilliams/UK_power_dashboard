@@ -15,6 +15,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 const MOUNTS = [['/vendor/', join(ROOT, 'node_modules/maplibre-gl/dist')], ['/data/', join(ROOT, 'data')], ['/', join(ROOT, 'public')]];
 
 // Plain HTTP still serves this computer, health checks and Prometheus.
+// eslint-disable-next-line security/detect-unsafe-regex -- anchored, with one short optional group
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i, OPEN = new Set(['/healthz', '/metrics']);
 
 /** secure.url, once set, is where plain HTTP visitors are sent. */
@@ -79,6 +80,8 @@ export function createHandler(store) {
       const rel = path.slice(prefix.length) || 'index.html';
       const file = normalize(join(dir, rel));
       if (!file.startsWith(dir + sep) || !TYPES[extname(file)]) return json(404, { error: 'Not found' });
+      // The check above keeps this inside the three public folders.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
       if (!files.has(file)) files.set(file, await readFile(file));
       return send(200, TYPES[extname(file)], files.get(file), prefix === '/vendor/' ? 'public, max-age=86400' : 'no-cache');
     } catch (err) {

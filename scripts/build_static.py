@@ -8,7 +8,11 @@
 
 You only need this to refresh the bundled files; the app does not run it.
 """
-import csv, json, pathlib, sys
+import csv
+import json
+import pathlib
+import sys
+
 from pyproj import Transformer
 
 psd, ne = map(pathlib.Path, sys.argv[1:3])
@@ -102,9 +106,10 @@ dump("land.json", {"type": "FeatureCollection", "features": land})
 # 5. The sea: real depth (Natural Earth bathymetry, public domain) for deep
 # water, and soft bands by distance from the coast for the shallow shelf, which
 # that data does not divide. The bands are decoration, not soundings.
-from shapely.geometry import shape, box, mapping
-from shapely.ops import unary_union
 from shapely.affinity import scale
+from shapely.geometry import box, shape
+from shapely.ops import unary_union
+
 clip = box(*BOX)
 sea = []
 def layer(geom, tol, **props):
