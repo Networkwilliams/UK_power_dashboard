@@ -1,6 +1,6 @@
 # GB Grid Live
 
-A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts. You can replay a past day, look up your own area, and open any station's history. A dashboard at `/dash` adds the last 24 hours, the forecasts and the past year, and `/wall` is a display for a spare screen.
+A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts. You can replay a past day, look up your own area, and open any station's history. A dashboard at `/dash` adds the last 24 hours, the forecasts and the past year, `/wall` is a display for a spare screen, and `/stream` is the same thing for broadcasting.
 
 ![The map on live data: icons for wind farms, power stations and cables abroad across Britain, light moving along the transmission lines, power cuts as red circles, and a side panel showing wind meeting 66% of demand](docs/screenshot.png)
 
@@ -50,7 +50,11 @@ The first start also downloads the transmission lines from OpenStreetMap, which 
 - **Day and night.** Moves the shadow across the map. Solar farms of 5 MW and up brighten with the sun. The list updates itself when the government publishes a new one each quarter.
 - **Irish power stations**, with their running schedule for the next few hours.
 - **Alerts** for storms, records and faults. See below.
-- **Wall display** at `/wall`. A slow tour of the map with large readings. The arrow keys change the view, and Esc leaves.
+- **Wall display** at `/wall`. A slow tour of the map with large readings and charts. Today's supply, and averages for the last 7 and 30 days, stay on screen. The arrow keys change the view, and Esc leaves.
+- **Live stream** at `/stream`. The same display, made for broadcasting: it never shows your area or power cuts near you. In OBS, add a Browser source with this address at 1920 × 1080, or 1080 × 1920 for a vertical stream. Keep the data credits at the bottom in view.
+
+![The stream page, with sample data](docs/stream.png)
+
 
 ## Alerts
 

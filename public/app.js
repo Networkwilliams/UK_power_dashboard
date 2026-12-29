@@ -20,7 +20,8 @@ const points = (list, props) => ({ type: 'FeatureCollection', features: list.map
 const none = points([], () => ({}));
 
 let snap = null, grid = null, liveSnap = null, farms = [];
-const wall = location.pathname.startsWith('/wall');
+// /stream is the wall made safe to broadcast: nothing on it can show where you live.
+const stream = location.pathname.startsWith('/stream'), wall = stream || location.pathname.startsWith('/wall');
 
 /* ---------- map ---------- */
 const byFuel = ['match', ['get', 'fuel'], ...Object.entries(COLOUR).flat(), COLOUR.other];
@@ -81,7 +82,7 @@ const map = new maplibregl.Map({
   },
 });
 // The panel floats over the map, so centre the view on what it leaves uncovered.
-const pad = () => map.setPadding(wall ? { left: small.matches ? 0 : innerWidth * 0.42, bottom: small.matches ? innerHeight * 0.5 : innerHeight * 0.13 } : small.matches ? { left: 0, bottom: innerHeight * 0.44 } : { left: 372, bottom: document.body.classList.contains('replaying') ? 120 : 0 });
+const pad = () => wall || map.setPadding(small.matches ? { left: 0, bottom: innerHeight * 0.44 } : { left: 372, bottom: document.body.classList.contains('replaying') ? 120 : 0 });
 pad();
 small.addEventListener('change', pad);
 map.touchZoomRotate.disableRotation();
@@ -391,10 +392,10 @@ const replay = setupReplay({
 const stationPage = setupStation({ fuels: FUELS, colours: COLOUR, replay: () => replay });
 const areaPanel = setupArea({
   colours: COLOUR,
-  fly: (center, zoom) => map.flyTo({ center, zoom, duration: 2500 }),
+  fly: (center, zoom) => stream || map.flyTo({ center, zoom, duration: 2500 }),
   mark: (a) => {
     home?.remove(); home = null;
-    if (!a) return;
+    if (!a || stream) return;
     const el = document.createElement('div'); el.className = 'home';
     home = new maplibregl.Marker({ element: el }).setLngLat([a.lon, a.lat]).addTo(map);
   },
@@ -408,6 +409,7 @@ async function refresh() {
     grid ??= await getJson('/api/grid').catch(() => null);
     const [s, status] = await Promise.all([getJson('/api/snapshot'), getJson('/api/status')]);
     liveSnap = s;
+    if (stream && s.alerts) s.alerts.list = s.alerts.list.filter((a) => a.kind !== 'cut');
     renderAlerts(s.alerts);
     renderStatus(status);
     if (!replay.active) { snap = s; render(); }
@@ -440,7 +442,7 @@ map.on('load', async () => {
   }
   requestAnimationFrame(frame);
   refresh();
-  if (wall) import('/wall.js').then(({ startWall }) => startWall({ map, snap: () => liveSnap, area: () => areaPanel.area, fuels: FUELS, colours: COLOUR, layer: setLayer }));
+  if (wall) import('/wall.js').then(({ startWall }) => startWall({ map, snap: () => liveSnap, area: () => (stream ? null : areaPanel.area), fuels: FUELS, colours: COLOUR, layer: setLayer }));
   // A link such as /?replay=2026-12-28 opens that day.
   const day = new URLSearchParams(location.search).get('replay');
   if (day && !wall) replay.start(day);
