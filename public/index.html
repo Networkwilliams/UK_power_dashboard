@@ -68,6 +68,11 @@
     <p class="quiet">Ireland and Northern Ireland share a separate grid, joined to Britain only by cables.</p>
   </details>
   <details>
+    <summary>Electricity use by city</summary>
+    <table id="cities"><tbody></tbody></table>
+    <p class="quiet">Estimates, for each council area. Click one for more.</p>
+  </details>
+  <details>
     <summary>Carbon intensity by region</summary>
     <table id="regions"><tbody></tbody></table>
   </details>
@@ -82,8 +87,9 @@
     <p><b>Derived:</b> each station’s output, from its declared plan and the control room’s instructions. Metered figures take days to be published.</p>
     <p><b>Scheduled:</b> Irish power stations, from the market’s running plan. Their positions are approximate.</p>
     <p><b>Estimated:</b> solar, small wind farms, regional carbon intensity. Each solar farm’s share is worked out from its size and the height of the sun, not from its weather. <span id="farms-note"></span></p>
+    <p><b>Estimated:</b> each city’s use. Nobody publishes this live, so Britain’s demand now is shared out by how much each council area’s meters recorded last year. It assumes every city’s use rises and falls through the day as Britain’s does.</p>
     <p><b>Illustrated:</b> the moving power on the lines. Nobody publishes this live, so it is a simplified model with no line limits or outages. The straight lines from wind farms to the grid are not real cable routes. Do not read a single line’s figure as fact.</p>
-    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by NESO Open Data and by EirGrid Group data. Neighbours: Energy-Charts.info (CC BY 4.0). Power cuts: National Grid, UK Power Networks, Northern Powergrid and SSEN. Coastlines, sea depth and towns: Natural Earth; shading near the coast is decorative. Streets, buildings and place names when zoomed in: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. Region borders: NESO. Solar farms: Renewable Energy Planning Database (OGL v3). Weather warnings: Met Office. Postcode areas: postcodes.io. Irish power stations: SEMO, with places from the Global Power Plant Database (CC BY 4.0). Not connected to any grid operator.</p>
+    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by NESO Open Data and by EirGrid Group data. Neighbours: Energy-Charts.info (CC BY 4.0). Power cuts: National Grid, UK Power Networks, Northern Powergrid and SSEN. Coastlines, sea depth and towns: Natural Earth; shading near the coast is decorative. Streets, buildings and place names when zoomed in: OpenFreeMap © OpenMapTiles, data from OpenStreetMap. Region borders: NESO. Solar farms: Renewable Energy Planning Database (OGL v3). City use: DESNZ subnational electricity statistics (OGL v3). Weather warnings: Met Office. Postcode areas: postcodes.io. Irish power stations: SEMO, with places from the Global Power Plant Database (CC BY 4.0). Not connected to any grid operator.</p>
   </details>
 </aside>
 
@@ -91,6 +97,7 @@
   <legend>Show</legend>
   <label><input type="checkbox" data-layer="stations" checked> Stations</label>
   <label><input type="checkbox" data-layer="flow" checked> Power flow</label>
+  <label><input type="checkbox" data-layer="cities" checked> Cities</label>
   <label><input type="checkbox" data-layer="weather" checked> Wind</label>
   <label><input type="checkbox" data-layer="sky" checked> Day and night</label>
   <label><input type="checkbox" data-layer="detail" checked> Streets</label>

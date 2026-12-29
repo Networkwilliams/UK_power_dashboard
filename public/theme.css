@@ -2,7 +2,7 @@
   color-scheme: dark;
   --sea: #07131f; --paper: #0b1420; --ink: #e8f0f6; --quiet: #94a8b9; --rule: #1e2f41; --accent: #8fd0e6;
   --wind: #3cc8d2; --gas: #f0703a; --nuclear: #a08cf5; --solar: #f4d35e; --biomass: #3fae49; --hydro: #4a90ee;
-  --storage: #e8609a; --imports: #cfd9e0; --other: #8793a0;
+  --storage: #e8609a; --imports: #cfd9e0; --other: #8793a0; --city: #ffdca0;
 }
 .icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; color: var(--c); --bg: var(--sea); }
 .brand { white-space: nowrap; display: flex; align-items: center; gap: 7px; margin: 0; font-weight: 600; color: var(--accent); }

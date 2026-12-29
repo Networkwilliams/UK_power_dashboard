@@ -12,6 +12,9 @@ import * as demo from '../src/demo.mjs';
 import { metrics } from '../src/metrics.mjs';
 import { createApp } from '../src/server.mjs';
 
+import { readFileSync } from 'node:fs';
+import { cityUse, ordinal, roughly } from '../public/usage.js';
+
 const T = (s) => Date.parse(s);
 
 test('settlement periods follow London time, including clock changes', () => {
@@ -449,4 +452,25 @@ test('/wall and /stream both open the map page', async (t) => {
   t.after(() => app.close());
   await new Promise((r) => app.once('listening', r));
   for (const path of ['/wall', '/stream', '/stream/']) assert.match(await (await fetch(`http://localhost:${app.address().port}${path}`)).text(), /id="wall-ticker"/);
+});
+
+test('each city gets its council area’s share of demand', () => {
+  const data = JSON.parse(readFileSync(new URL('../data/cities.json', import.meta.url)));
+  const list = cityUse(data, 39_000), bristol = list.find((c) => c.name === 'Bristol');
+  assert.equal(Math.round(bristol.mw), 249); // 1,602.5 of 250,883 GWh, from 39.0 GW
+  assert.equal(roughly(bristol.mw), '250 MW');
+  assert.equal(list[0].name, 'London');
+  assert.ok(list.every((c, i) => c.rank === i + 1 && (!i || c.gwh <= list[i - 1].gwh)));
+  assert.ok(list.reduce((a, c) => a + c.share, 0) < 1);
+  for (const c of data.cities) {
+    assert.ok(Math.abs(c.homes + c.business - c.gwh) < 0.2, c.name);
+    assert.ok(c.region >= 1 && c.region <= 14 && c.lon > -8 && c.lon < 2 && c.lat > 49 && c.lat < 61, c.name);
+  }
+  assert.equal(new Set(data.cities.map((c) => c.id)).size, data.cities.length);
+  assert.equal(cityUse(data, -5)[0].mw, 0);
+});
+
+test('city estimates are rounded, and places are named, as people would say them', () => {
+  assert.deepEqual([5437, 996, 994, 254, 94.4].map(roughly), ['5.4 GW', '1.0 GW', '990 MW', '250 MW', '94 MW']);
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 50].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '50th']);
 });

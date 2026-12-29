@@ -22,6 +22,7 @@ Bundled in `data/` (rebuilt by `scripts/build_static.py`):
 - `stations.json`: [Power Station Dictionary](https://github.com/OSUKED/Power-Station-Dictionary), MIT Licence, © 2016 Open Power System Data.
 - `repd-sites.json`: Renewable Energy Planning Database, Q2 2021. Contains public sector information licensed under the Open Government Licence v3.0.
 - `solar.json`: solar farms from the same planning database and release, used until the newest list has been downloaded.
+- `cities.json`: [Subnational electricity consumption statistics](https://www.gov.uk/government/statistics/regional-and-local-authority-electricity-consumption-statistics), Department for Energy Security and Net Zero, 2025. Contains public sector information licensed under the Open Government Licence v3.0. City positions placed by hand. Rebuilt by `scripts/build_cities.py`.
 - `ireland.json`: positions from the Global Power Plant Database, World Resources Institute, CC BY 4.0, matched and adapted; the rest placed by hand. Unit names from SEMO. Rebuilt by `scripts/build_ireland.py`.
 - `towns.json`, `land.json`, `sea.json`: Natural Earth, public domain. The bands near the coast in `sea.json` are decoration, not depth.
 - `manual.json`, and the cable positions in `src/interconnectors.mjs`: placed by hand and approximate.
