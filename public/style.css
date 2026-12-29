@@ -157,7 +157,13 @@ body:not(.wall) #pop { top: 66px; left: calc(372px + (100vw - 372px) / 2); }
 #layers label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 #layers input { accent-color: var(--accent); margin: 0; }
 .sea-name { font: italic 13px Georgia, 'Times New Roman', serif; color: #5d8aa6; text-align: center; pointer-events: none; white-space: pre; line-height: 1.25; }
-.close-in .town, .close-in .sea-name { display: none; }
+.close-in .town, .close-in .sea-name, .cities-on .town.city { display: none; }
+#station .mix th { width: 112px; }
+#station .mix .icon { display: inline; width: 18px; }
+#station .mix td.bar { width: 100%; padding: 0 10px; }
+#station .mix i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--c); min-width: 1px; }
+#cities button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+#cities button:hover { text-decoration: underline; }
 .maplibregl-ctrl-group a.outside { display: block; padding: 6px 9px; font-size: 13px; color: var(--ink); text-decoration: none; }
 .maplibregl-ctrl-group a.outside:hover { text-decoration: underline; }
 #station-map { margin-top: 10px !important; }

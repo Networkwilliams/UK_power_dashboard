@@ -2,6 +2,7 @@
 import { lines, clock, dayName, esc } from '/charts.js';
 import { icon } from '/icons.js';
 import { googleMaps } from '/detail.js';
+import { BULB, ordinal, roughly } from '/usage.js';
 
 const $ = (id) => document.getElementById(id);
 const n0 = (v) => Math.round(v).toLocaleString('en-GB');
@@ -11,8 +12,8 @@ const tip = (k, v) => `<span><em style="font-style:normal">${k}</em>${v}</span>`
 
 /** Side sheet for one station. */
 export function setupStation({ fuels, colours, replay }) {
-  let open = null;
-  const close = () => { open = null; $('station').hidden = true; };
+  let open = null, city = null;
+  const close = () => { open = null; city = null; $('station').hidden = true; };
   $('station-close').onclick = close;
   addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   const chart = (rows, label) => {
@@ -25,7 +26,7 @@ export function setupStation({ fuels, colours, replay }) {
   };
   const facts = (rows) => { $('station-facts').innerHTML = rows.filter(Boolean).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join(''); };
   async function show(s) {
-    open = s;
+    open = s; city = null;
     $('station').hidden = false;
     $('station').style.setProperty('--c', colours[s.fuel]);
     $('station-name').textContent = s.name;
@@ -58,7 +59,22 @@ export function setupStation({ fuels, colours, replay }) {
       ['Turned down', `${Math.round(w.heldShare * 100)}% of its running time`], ['Lost to that', `${n0(w.lost)} MWh`], ['Peak this week', power(w.peak)]]);
     $('station-note').textContent = `The dashed line is the plan. Facts cover the past seven days.${r.missingUnits ? ` ${r.missingUnits} of its units could not be loaded.` : ''}${s.placed === 'dictionary' ? '' : ` Position set by ${s.placed}.`}`;
   }
-  return { show, close, get id() { return open?.id; } };
+  /** The same sheet for a city. Called again whenever the moment being shown changes. */
+  function showCity(c, { region, count, year, past }) {
+    open = null; city = c.id;
+    $('station').hidden = false;
+    $('station').style.setProperty('--c', 'var(--city)');
+    $('station-name').textContent = c.name;
+    $('station-fuel').innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${BULB}</svg>Using about ${roughly(c.mw)} ${past ? 'then' : 'now'}`;
+    $('station-map').firstElementChild.href = googleMaps(c.lat, c.lon, 12);
+    const mix = Object.entries(region?.mix ?? {}).map(([f, v]) => [f in fuels ? f : 'other', v]).filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]);
+    $('station-title').textContent = mix.length ? `Power reaching ${region.name}` : '';
+    $('station-chart').innerHTML = mix.length ? `<table class="mix"><tbody>${mix.map(([f, v]) => `<tr style="--c:${colours[f]}"><th scope="row">${icon(f)}${fuels[f]}</th><td class="bar"><i style="width:${(v / mix[0][1]) * 100}%"></i></td><td>${Math.round(v)}%</td></tr>`).join('')}</tbody></table>` : '';
+    facts([['Share of Britain’s use', `${(c.share * 100).toFixed(c.share < 0.01 ? 2 : 1)}%`], ['Biggest user', `${ordinal(c.rank)} of ${count} cities`],
+      [`Used in ${year}`, `${n0(c.gwh)} GWh`], ['By homes', `${Math.round((c.homes / c.gwh) * 100)}%`], ['By business', `${Math.round((c.business / c.gwh) * 100)}%`], region && ['Regional carbon', `${region.intensity} g/kWh`]]);
+    $('station-note').textContent = `An estimate, for the whole ${c.council} area${c.name === 'London' ? '' : ', which may not match the edge of the city'}. It is the area’s share of Britain’s metered use in ${year}, taken from demand ${past ? 'at that moment' : 'now'}.`;
+  }
+  return { show, showCity, close, get id() { return open?.id; }, get city() { return city; } };
 }
 
 /** First half of a UK postcode, or null. The second half never leaves the browser. */

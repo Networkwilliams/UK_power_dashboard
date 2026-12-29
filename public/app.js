@@ -6,6 +6,7 @@ import { setupAlerts } from '/alerts.js';
 import { setupDetail, googleMaps } from '/detail.js';
 import { setupReplay } from '/replay.js';
 import { setupStation, setupArea } from '/places.js';
+import { bulbs, cityUse, roughly } from '/usage.js';
 
 const FUELS = { wind: 'Wind', gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', solar: 'Solar', hydro: 'Hydro', storage: 'Storage', imports: 'Imports', other: 'Other' };
 const css = getComputedStyle(document.documentElement);
@@ -19,7 +20,7 @@ const getJson = async (url) => { const r = await fetch(url); if (!r.ok) throw ne
 const points = (list, props) => ({ type: 'FeatureCollection', features: list.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: props(x) })) });
 const none = points([], () => ({}));
 
-let snap = null, grid = null, liveSnap = null, farms = [];
+let snap = null, grid = null, liveSnap = null, farms = [], usage = null, cities = [], drawBulb = null;
 // /stream is the wall made safe to broadcast: nothing on it can show where you live.
 const stream = location.pathname.startsWith('/stream'), wall = stream || location.pathname.startsWith('/wall');
 
@@ -51,6 +52,7 @@ const map = new maplibregl.Map({
       stations: { type: 'geojson', data: none, attribution: 'BMRS data © Elexon Limited' },
       landings: { type: 'geojson', data: none },
       cuts: { type: 'geojson', data: none },
+      cities: { type: 'geojson', data: none },
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': css.getPropertyValue('--sea').trim() } },
@@ -77,6 +79,8 @@ const map = new maplibregl.Map({
       { id: 'plugs', type: 'symbol', source: 'landings', layout: { 'icon-image': 'icon-imports', 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 0.9] } },
       // Where badges would overlap, the bigger station wins and the rest stay as lights until you zoom in.
       { id: 'badges', type: 'symbol', source: 'stations', layout: { 'icon-image': ['concat', 'icon-', ['get', 'fuel']], 'symbol-sort-key': ['-', 0, ['get', 'mw']], 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.46, 45, 0.95], 9, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.8, 45, 1.5]] } },
+      // Biggest first. The smaller ones wait until there is room for them.
+      { id: 'cities', type: 'symbol', source: 'cities', filter: ['>=', ['zoom'], ['get', 'from']], layout: { visibility: wall ? 'none' : 'visible', 'icon-image': ['concat', 'city-', ['get', 'id']], 'icon-anchor': 'top', 'icon-offset': [0, -15], 'icon-padding': 0, 'symbol-sort-key': ['get', 'rank'] } },
       { id: 'cuts', type: 'circle', source: 'cuts', layout: { visibility: 'none' }, paint: { 'circle-radius': ['interpolate', ['linear'], ['get', 'customers'], 0, 5, 1000, 16], 'circle-color': '#ff5a52', 'circle-opacity': 0.2, 'circle-stroke-color': '#ff7a70', 'circle-stroke-width': 1.5 } },
     ],
   },
@@ -118,9 +122,10 @@ const card = {
 card.farms = (p) => `<b>${esc(p.name)}</b><p style="--c:${COLOUR.solar}">${icon('solar')}Solar farm, ${Math.round(p.size)} MW at full power</p><p class="quiet">About ${p.mw < 1 ? p.mw.toFixed(1) : Math.round(p.mw)} MW, estimated from the sun and national output</p>`;
 card.carbon = (p) => { const r = snap.carbon?.regions.find((x) => x.id === p.id), name = liveSnap?.carbon?.regions.find((x) => x.id === p.id)?.name; return r ? `<b>${esc(name ?? 'This region')}</b><p>${r.intensity} grams of CO₂ per kWh</p>` : ''; };
 const findStation = (id) => snap?.stations?.list.find((x) => x.id === id) ?? snap?.irishStations?.find((x) => x.id === id);
+card.cities = (p) => { const c = cities.find((x) => x.id === p.id); return c ? `<b>${esc(c.name)}</b><p>Using about ${roughly(c.mw)} ${snap.replay ? 'then' : 'now'}</p><p class="quiet">An estimate. Click for more</p>` : ''; };
 card.badges = card.stations;
 card.plugs = card['cables-hit'];
-const HIT = ['cuts', 'badges', 'plugs', 'stations', 'cables-hit', 'farms', 'lines-hit', 'carbon'];
+const HIT = ['cuts', 'cities', 'badges', 'plugs', 'stations', 'cables-hit', 'farms', 'lines-hit', 'carbon'];
 const inspect = (e) => {
   const hits = map.queryRenderedFeatures(e.point, { layers: HIT });
   const hit = HIT.map((id) => hits.find((f) => f.layer.id === id)).find(Boolean);
@@ -131,6 +136,8 @@ const inspect = (e) => {
 };
 map.on('mousemove', inspect);
 map.on('click', (e) => {
+  const town = !wall && map.queryRenderedFeatures(e.point, { layers: ['cities'] })[0];
+  if (town) { popup.remove(); return openCity(town.properties.id); }
   const hit = map.queryRenderedFeatures(e.point, { layers: ['badges', 'stations'] })[0], s = hit && findStation(hit.properties.id);
   if (!s || wall) return inspect(e);
   popup.remove(); stationPage.show(s);
@@ -142,7 +149,8 @@ let detail = null;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
   if (layer === 'detail') detail?.set(e.target.checked);
-  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
+  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], cities: ['cities'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
+  if (layer === 'cities') document.body.classList.toggle('cities-on', e.target.checked);
   if (layer === 'carbon') $('carbon-key').hidden = !e.target.checked || wall;
   for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
   redraw = true;
@@ -320,12 +328,39 @@ function renderFarms(t) {
   const fleet = snap.solar.capacity ?? liveSnap?.solar?.capacity;
   map.getSource('farms').setData(points(solarFarms(farms, snap.solar.mw, fleet, t), (f) => ({ name: f.name, size: f.size, mw: f.mw, share: f.mw / f.size })));
 }
+/** Each city's estimated use at the moment being shown. */
+function renderCities() {
+  if (!usage || !snap.national) return;
+  cities = cityUse(usage, snap.national.demand);
+  if (drawBulb) {
+    const first = !map.hasImage(`city-${cities[0].id}`);
+    cities.forEach(drawBulb);
+    if (first) map.getSource('cities').setData(points(cities, (c) => ({ id: c.id, rank: c.rank, from: c.gwh >= 1500 ? 0 : c.gwh >= 1000 ? 6 : 7 })));
+  }
+  if (stationPage.city) openCity(stationPage.city);
+  if (!$('cities').closest('details').open) return;
+  const body = $('cities').tBodies[0];
+  // Only the figures change after this, so a row can still be clicked during a replay.
+  if (!body.rows.length) body.innerHTML = cities.map((c) => `<tr><th scope="row"><button type="button" data-city="${c.id}">${esc(c.name)}</button></th><td></td><td style="padding-left:12px">${(c.share * 100).toFixed(1)}%</td></tr>`).join('');
+  cities.forEach((c, i) => { body.rows[i].cells[1].textContent = roughly(c.mw); });
+}
+function openCity(id) {
+  const c = cities.find((x) => x.id === id);
+  if (!c) return;
+  const find = (s) => s?.carbon?.regions.find((x) => x.id === c.region), r = find(snap), name = find(liveSnap)?.name;
+  stationPage.showCity(c, { region: r && { ...r, name: name ?? 'this region' }, count: cities.length, year: usage.year, past: snap.replay });
+}
+$('cities').closest('details').addEventListener('toggle', () => snap && renderCities());
+$('cities').addEventListener('click', (e) => {
+  const id = e.target.dataset.city, c = cities.find((x) => x.id === id);
+  if (c) { map.flyTo({ center: [c.lon, c.lat], zoom: 8, duration: 2000 }); openCity(id); }
+});
 function render() {
   const t = snap.t ?? Date.now();
   $('sample').hidden = !(snap.sample ?? liveSnap?.sample);
   renderSky(t); renderFarms(t);
   for (const r of snap.carbon?.regions ?? []) if (r.id <= 14) map.setFeatureState({ source: 'regions', id: r.id }, { colour: carbon(r.intensity) });
-  areaPanel.render(snap);
+  areaPanel.render(snap); renderCities();
   const n = snap.national;
   if (n) {
     const { rows, total } = mixTable(n);
@@ -426,19 +461,23 @@ map.on('load', async () => {
   resize();
   detail = setupDetail(map);
   if (!shown('detail')) detail.set(false);
-  const [towns, solar] = await Promise.all([getJson('/data/towns.json'), getJson('/api/farms')]);
-  farms = solar.farms;
+  const [towns, solar, use] = await Promise.all([getJson('/data/towns.json'), getJson('/api/farms'), getJson('/data/cities.json')]);
+  farms = solar.farms; usage = use;
   $('farms-note').textContent = `There are ${farms.length} on the map, from the ${solar.release} list.`;
   const LABEL = ['London', 'Birmingham', 'Manchester', 'Glasgow', 'Cardiff', 'Bristol', 'Newcastle', 'Aberdeen', 'Inverness', 'Plymouth', 'Norwich'];
   for (const t of towns.filter((x) => LABEL.includes(x.name))) {
     const el = document.createElement('div');
-    el.className = 'town'; el.textContent = t.name;
+    el.className = usage.cities.some((c) => c.name === t.name) ? 'town city' : 'town'; el.textContent = t.name;
     new maplibregl.Marker({ element: el, anchor: t.name === 'Cardiff' ? 'right' : 'left' }).setLngLat([t.lon, t.lat]).addTo(map);
   }
   for (const [name, at] of [['North\nSea', [1.9, 56.1]], ['Irish Sea', [-4.95, 53.75]], ['English Channel', [-2.6, 50.05]], ['Celtic Sea', [-7.2, 50.6]], ['Atlantic\nOcean', [-10.6, 55.6]], ['Norwegian\nSea', [1.5, 61.6]]]) {
     const el = document.createElement('div');
     el.className = 'sea-name'; el.textContent = name;
     new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map);
+  }
+  if (!wall) {
+    document.body.classList.toggle('cities-on', shown('cities'));
+    drawBulb = await bulbs(map, css.getPropertyValue('--city').trim(), '#07131f');
   }
   requestAnimationFrame(frame);
   refresh();
