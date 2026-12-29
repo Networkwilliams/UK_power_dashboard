@@ -8,11 +8,15 @@ import { deriveUnits } from './output.mjs';
 import { INTERCONNECTORS } from './interconnectors.mjs';
 import { prepare, powerFlow, nearest } from './flow.mjs';
 import { downloadGrid } from './grid.mjs';
+import { downloadRegions } from './regions.mjs';
+import { Replay } from './replay.mjs';
+import { stationWeek } from './station.mjs';
 import { History } from './history.mjs';
 import { dashboard, yearSummary } from './dash.mjs';
 
 const MIN = 60_000;
-const towns = JSON.parse(readFileSync(new URL('../data/towns.json', import.meta.url)));
+const read = (f) => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url)));
+const towns = read('towns.json'), irish = read('ireland.json');
 
 // every: how often to ask. stale: how old the newest reading may get before
 // /api/status calls the feed late, allowing for each source's usual delay.
@@ -43,18 +47,21 @@ export const FEEDS = {
   bottlenecks: { label: 'Bottleneck limits', source: 'NESO', every: 60 * MIN, stale: 60 * MIN, kind: 'forecast' },
   neighbours: { label: 'Neighbours’ prices and mix', source: 'Energy-Charts', every: 60 * MIN, stale: 180 * MIN, kind: 'measured' },
   ireland: { label: 'Ireland: demand, wind and carbon', source: 'EirGrid', every: 10 * MIN, stale: 90 * MIN, kind: 'measured' },
+  irishUnits: { label: 'Ireland: power station schedules', source: 'SEMO', every: 10 * MIN, stale: 60 * MIN, kind: 'scheduled' },
   irishPrice: { label: 'Ireland: balancing price', source: 'SEMO', every: 15 * MIN, stale: 180 * MIN, kind: 'measured' },
   cutsUkpn: { label: 'Power cuts: London, South East, East', source: 'UK Power Networks', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
 };
 
 export class Store {
-  constructor({ gridFile, historyFile, feeds = sources, log = console } = {}) {
-    Object.assign(this, { gridFile, fetchers: feeds, log });
+  constructor({ gridFile, historyFile, regionsFile, replayDir, feeds = sources, log = console } = {}) {
+    Object.assign(this, { gridFile, regionsFile, fetchers: feeds, log });
+    this.weeks = new Map(); this.areas = new Map();
     this.data = {};
     this.state = Object.fromEntries(Object.keys(FEEDS).map((k) => [k, { ok: null, error: null, tried: null }]));
     this.index = buildIndex();
     this.grid = null; this.net = null; this.gridError = null;
     this.timers = [];
+    this.replay = new Replay({ dir: replayDir, fetchers: feeds, store: this, towns, log, workers: feeds === sources ? 4 : 1 });
     this.history = new History({ file: historyFile, fetchers: feeds, log, gap: feeds === sources ? 1500 : 0, isWind: (id) => this.index.find(id)?.fuel === 'WIND' });
   }
 
@@ -87,7 +94,7 @@ export class Store {
     this.first = Object.fromEntries(Object.entries(FEEDS).map(([k, f]) => [k, loop(k, f.every)]));
     this.ready = Promise.all(Object.values(this.first));
     this.startHistory();
-    await this.loadGrid();
+    await Promise.all([this.loadGrid(), this.loadRegions()]);
   }
 
   async startHistory() {
@@ -130,6 +137,56 @@ export class Store {
     }
   }
 
+  async loadRegions() {
+    if (this.regionsFile && existsSync(this.regionsFile)) { this.regions = JSON.parse(readFileSync(this.regionsFile)); return; }
+    try {
+      this.regions = await downloadRegions(); this.regionsError = null;
+      await mkdir(dirname(this.regionsFile), { recursive: true });
+      await writeFile(this.regionsFile, JSON.stringify(this.regions));
+    } catch (err) {
+      this.regionsError = err.message;
+      this.log.warn(`[regions] ${err.message}; retrying in 30 minutes`);
+      if (!this.stopped) this.timers.push(setTimeout(() => this.loadRegions(), 30 * MIN));
+    }
+  }
+
+  /** Irish stations now, from SEMO's schedule. */
+  irishStations(now) {
+    const d = this.data.irishUnits;
+    if (!d || now - d.at > 4 * 60 * MIN) return [];
+    const level = (list) => list?.findLast((x) => x[0] <= now)?.[1] ?? list?.[0]?.[1] ?? 0;
+    return irish.map((s) => ({ id: s.id, name: s.name, lon: s.lon, lat: s.lat, fuel: s.fuel, irish: true, mw: Math.round(s.units.reduce((a, u) => a + level(d.units[u]), 0)) }));
+  }
+
+  /** Everything a station page shows. Kept for ten minutes. */
+  async station(id, now = Date.now()) {
+    const ie = irish.find((s) => s.id === id);
+    if (ie) {
+      const d = this.data.irishUnits, times = [...new Set(ie.units.flatMap((u) => (d?.units[u] ?? []).map((x) => x[0])))].sort((a, b) => a - b);
+      return { id, irish: true, series: times.map((t) => [t, Math.round(ie.units.reduce((a, u) => a + (d.units[u]?.find((x) => x[0] === t)?.[1] ?? 0), 0))]) };
+    }
+    const station = this.snapshot(now).stations?.list.find((s) => s.id === id);
+    if (!station) return null;
+    let hit = this.weeks.get(id);
+    if (!hit || now - hit.t > 10 * MIN) {
+      hit = { t: now, value: stationWeek({ station, index: this.index, fetchers: this.fetchers, now }) };
+      this.weeks.set(id, hit);
+      hit.value.catch(() => this.weeks.delete(id));
+      if (this.weeks.size > 100) this.weeks.delete(this.weeks.keys().next().value);
+    }
+    return hit.value;
+  }
+
+  async area(outcode) {
+    if (!this.areas.has(outcode)) {
+      const p = this.fetchers.area(outcode);
+      this.areas.set(outcode, p);
+      p.catch(() => this.areas.delete(outcode));
+      if (this.areas.size > 500) this.areas.delete(this.areas.keys().next().value);
+    }
+    return this.areas.get(outcode);
+  }
+
   snapshot(now = Date.now()) {
     if (this.cache && now - this.cache.t < 20_000) return this.cache.value;
     const d = this.data;
@@ -158,6 +215,8 @@ export class Store {
     if (d.price) value.price = { at: when(d.price), gbpPerMWh: d.price.gbpPerMWh };
     if (d.carbon) value.carbon = { at: when(d.carbon), regions: d.carbon.regions };
     if (d.ireland) value.ireland = { ...d.ireland, at: when(d.ireland), eurPerMWh: d.irishPrice?.eurPerMWh ?? null };
+    value.irishStations = this.irishStations(now);
+    if (d.solar) value.solar = { at: when(d.solar), mw: d.solar.mw, capacity: d.solar.capacity };
     if (d.warnings) value.warnings = d.warnings.active;
     if (d.weather) value.weather = { at: when(d.weather), points: d.weather.points };
     const cuts = [d.cutsNationalGrid, d.cutsUkpn, d.cutsNorthern, d.cutsSsen].filter(Boolean);
@@ -199,6 +258,6 @@ export class Store {
         : at === null ? 'down' : age > f.stale ? 'late' : 'ok';
       return { name, label: f.label, source: f.source, kind: f.kind, status, newest: at && new Date(at).toISOString(), ageSeconds: age === null ? null : Math.round(age / 1000), error: this.state[name].error };
     });
-    return { feeds, grid: this.grid ? { status: 'ok', built: this.grid.built, lines: this.grid.edges.length } : { status: this.gridError ? 'down' : 'starting', error: this.gridError } };
+    return { feeds, grid: this.grid ? { status: 'ok', built: this.grid.built, lines: this.grid.edges.length } : { status: this.gridError ? 'down' : 'starting', error: this.gridError }, regions: { status: this.regions ? 'ok' : this.regionsError ? 'down' : 'starting', error: this.regionsError ?? null } };
   }
 }

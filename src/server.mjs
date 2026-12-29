@@ -5,6 +5,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.mjs';
 import { metrics } from './metrics.mjs';
+import { refuse } from './replay.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -24,11 +25,31 @@ export function createApp(store) {
     try {
       if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'GET only' });
       let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (path === '/wall' || path === '/wall/') path = '/index.html';
       if (path === '/dash' || path === '/dash/') path = '/dash.html';
       if (path === '/api/snapshot') return json(200, store.snapshot());
       if (path === '/api/dash') return json(200, store.dash());
       if (path === '/api/status') return json(200, store.status());
       if (path === '/api/grid') return store.grid ? json(200, store.grid) : json(503, { error: store.gridError ?? 'The grid is still downloading' });
+      if (path === '/api/regions') return store.regions ? json(200, store.regions) : json(503, { error: store.regionsError ?? 'The region borders are still downloading' });
+      if (path.startsWith('/api/replay/')) {
+        const date = path.slice(12), no = refuse(date);
+        if (no) return json(400, { error: no });
+        const job = store.replay.open(date);
+        if (job.error) return json(502, { error: job.error });
+        if (!job.data) return json(202, { date, done: job.done, total: job.total });
+        job.body ??= JSON.stringify(job.data);
+        return send(200, 'application/json', job.body, 'private, max-age=3600');
+      }
+      if (path.startsWith('/api/station/')) {
+        const page = await store.station(path.slice(13)).catch((err) => ({ error: err.message }));
+        return page ? json(page.error ? 502 : 200, page) : json(404, { error: 'No such station' });
+      }
+      if (path.startsWith('/api/area/')) {
+        const code = path.slice(10).toUpperCase();
+        if (!/^[A-Z]{1,2}\d[A-Z\d]?$/.test(code)) return json(400, { error: 'Use the first half of a postcode, like BS1' });
+        try { return json(200, await store.area(code)); } catch { return json(404, { error: 'That postcode area was not found in Great Britain' }); }
+      }
       if (path === '/metrics') return send(200, 'text/plain; version=0.0.4', metrics(store.snapshot(), store.status(), store.extraMetrics()));
       if (path === '/healthz') return send(200, 'text/plain', 'ok\n');
 
@@ -50,8 +71,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8050);
   const gridFile = process.env.GRID_FILE ?? join(ROOT, 'cache/grid.json');
   const demo = process.argv.includes('--demo');
+  const regionsFile = process.env.REGIONS_FILE ?? join(ROOT, 'cache/regions.json');
+  const replayDir = demo ? undefined : process.env.REPLAY_DIR ?? join(ROOT, 'cache/replay');
   const historyFile = demo ? undefined : process.env.HISTORY_FILE ?? join(ROOT, 'cache/history.json');
-  const store = new Store({ gridFile, historyFile, feeds: demo ? await import('./demo.mjs') : undefined });
+  const store = new Store({ gridFile, historyFile, regionsFile, replayDir, feeds: demo ? await import('./demo.mjs') : undefined });
   store.sample = demo;
   const app = createApp(store).listen(port, () => console.log(`gb-grid-live on http://localhost:${port}${demo ? ' (SAMPLE DATA)' : ''}`));
   store.start();

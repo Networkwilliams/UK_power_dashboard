@@ -1,5 +1,6 @@
 import { stacked, lines, bars, sideways, heat, token, esc, clock, dayName } from '/charts.js';
 import { icon } from '/icons.js';
+import { carbon, gradient } from '/ramp.js';
 
 const $ = (id) => document.getElementById(id);
 const FUELS = { nuclear: 'Nuclear', biomass: 'Biomass', hydro: 'Hydro and storage', wind: 'Wind', solar: 'Solar', gas: 'Gas', other: 'Other', imports: 'Imports' };
@@ -15,16 +16,7 @@ const span = (t) => `${clock(t)} to ${clock(t + HALF)}`;
 const the = (c) => (c === 'Netherlands' ? 'the Netherlands' : c);
 const tipRow = (name, v) => `<span><em style="font-style:normal">${name}</em>${v}</span>`;
 
-/** Carbon: one hue, from dim (clean) to bright (dirty). */
-const RAMP = [[0, [22, 44, 62]], [80, [74, 70, 68]], [160, [142, 92, 58]], [260, [214, 128, 58]], [380, [255, 206, 140]]];
-function carbon(v) {
-  let i = RAMP.findIndex((r) => r[0] > v);
-  if (i < 0) return `rgb(${RAMP.at(-1)[1]})`;
-  i = Math.max(1, i);
-  const [a, p] = RAMP[i - 1], [b, q] = RAMP[i], u = Math.max(0, (v - a) / (b - a));
-  return `rgb(${p.map((x, k) => Math.round(x + (q[k] - x) * u))})`;
-}
-const key = `<ul class="legend"><li><i class="box" style="width:120px;background:linear-gradient(90deg,${RAMP.map((r) => `rgb(${r[1]}) ${(r[0] / 380) * 100}%`)})"></i>0 to 380 g/kWh</li></ul>`;
+const key = `<ul class="legend"><li><i class="box" style="width:120px;background:${gradient}"></i>0 to 380 g/kWh</li></ul>`;
 
 /** A card: headline that says what the chart shows, then the chart, then its figures as a table. */
 const redraw = [];

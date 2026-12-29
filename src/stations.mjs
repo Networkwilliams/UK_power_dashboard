@@ -52,7 +52,7 @@ export function buildIndex(register = [], base = load('stations.json'), manual =
       // Two sites of the same name far apart is ambiguous: leave it unplaced.
       if (hits.length && !spread) station = add({ id: `repd-${prefix(u.id)}`, ...hits[0], units: [u.id] }, 'name match');
     }
-    units.set(u.id, { station: station ?? null, fuel: fuel ?? station?.fuel ?? null, name: u.name, capacity: u.capacity });
+    units.set(u.id, { station: station ?? null, fuel: fuel ?? station?.fuel ?? null, name: u.name, capacity: u.capacity, elexon: u.elexon });
   }
   // Works without the register too (first start, or Elexon down).
   for (const [id, station] of byUnit) if (!units.has(id)) units.set(id, { station, fuel: station.fuel, name: station.name, capacity: null });

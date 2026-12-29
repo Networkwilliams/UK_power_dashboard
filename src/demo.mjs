@@ -1,7 +1,7 @@
 // Made-up readings for working on the interface offline: `npm run demo`.
 // Every page served in this mode is labelled as sample data.
 import { readFileSync } from 'node:fs';
-import { settlement } from './time.mjs';
+import { settlement, fromLondon } from './time.mjs';
 
 const stations = JSON.parse(readFileSync(new URL('../data/stations.json', import.meta.url)));
 const manual = JSON.parse(readFileSync(new URL('../data/manual.json', import.meta.url)));
@@ -30,11 +30,11 @@ export const price = async (now) => ({ at: Math.floor(now / 1_800_000) * 1_800_0
 const NAMES = ['North Scotland', 'South Scotland', 'North West England', 'North East England', 'Yorkshire', 'North Wales & Merseyside', 'South Wales', 'West Midlands', 'East Midlands', 'East England', 'South West England', 'South England', 'London', 'South East England', 'England', 'Scotland', 'Wales', 'GB'];
 const GRAMS = [0, 4, 45, 12, 88, 60, 290, 130, 155, 110, 240, 170, 140, 95, 120, 3, 210, 108];
 export const carbon = async (now) => ({ at: now - 600_000, regions: NAMES.map((name, i) => ({ id: i + 1, name, intensity: GRAMS[i], index: '', mix: { wind: 40, gas: 30 } })) });
-export const solar = async (now) => ({ at: now - 900_000, mw: 2100 });
+export const solar = async (now) => ({ at: now - 900_000, mw: 2100, capacity: 23500 });
 export const embeddedWind = async (now) => ({ at: now, mw: 2300, capacity: 5900 });
 export const weather = async (now) => {
   const points = [];
-  for (let lat = 50; lat <= 60; lat += 1.25) for (let lon = -7.5; lon <= 3; lon += 1.5) points.push({ lat, lon, speed: 6 + (lat - 50) * 0.9 + Math.sin(lon), from: 235 + lon * 4, cloud: 60 });
+  for (let lat = 50; lat <= 60; lat += 1.25) for (let lon = -10.5; lon <= 3; lon += 1.5) points.push({ lat, lon, speed: 6 + (lat - 50) * 0.9 + Math.sin(lon), from: 235 + lon * 4, cloud: 60 });
   return { at: now - 600_000, points };
 };
 export const cutsNationalGrid = async (now) => ({ at: now, cuts: [
@@ -73,3 +73,30 @@ export const cutsNorthern = async (now) => ({ at: now, cuts: [{ id: 'SAMPLE-4', 
 export const cutsSsen = async (now) => ({ at: now, cuts: [{ id: 'SAMPLE-5', source: 'SSEN', lat: 57.5, lon: -4.2, customers: 120, planned: false, since: at(now - 2 * H), area: 'Highland' }] });
 export const pricesOn = async (date) => run(Date.parse(date), Math.min(Date.parse(date) + D, Date.now() - H), HALF, (t) => +(150 - breeze(t) / 130 + 35 * Math.sin((hour(t) - 11) / 24 * 4 * Math.PI)).toFixed(2));
 export const bidsIn = async () => ({ published: true, units: new Map([['SGRWO-3', { mwh: 260 + 180 * Math.random(), paid: 9100 }]]) });
+
+/* ---------- replay, station pages and Ireland ---------- */
+const irish = JSON.parse(readFileSync(new URL('../data/ireland.json', import.meta.url)));
+const live = [...stations, ...manual].filter((x) => !SHUT.test(x.name));
+/** Gusts cross the country from the west, so wind farms light up in turn. */
+const storm = (t, lon) => 0.12 + 0.88 * Math.max(0, Math.sin(((t / H + 6 - (lon + 8) * 0.9) / 24) * Math.PI)) ** 1.5;
+const unitLevel = (x, k, j, t) => (x.fuel === 'WIND' ? 110 * storm(t, x.lon) * (0.7 + ((k * 7 + j * 3) % 10) / 16)
+  : x.fuel === 'CCGT' ? 330 * Math.max(0, 1 - storm(t, 0) * 1.05) * (0.5 + ((k + j) % 5) / 5) : (UNIT[x.fuel] ?? 0) * 0.9);
+const startOf = ({ date, period }) => fromLondon(`${date}T00:00:00`) + (period - 1) * HALF;
+const segment = (u, t, level, extra) => ({ nationalGridBmUnit: u, timeFrom: at(t), timeTo: at(t + HALF), levelFrom: Math.round(level), levelTo: Math.round(level), ...extra });
+export const plansIn = async (s) => live.flatMap((x, k) => x.units.map((u, j) => segment(u, startOf(s), unitLevel(x, k, j, startOf(s)))));
+export const acceptancesIn = async (s) => live.flatMap((x, k) => (x.fuel === 'WIND' && x.lat > 57 && k % 3 === 0 ? x.units.map((u, j) => segment(u, startOf(s), unitLevel(x, k, j, startOf(s)) * 0.4, { acceptanceNumber: 1 })) : []));
+export const fuelDay = async (date) => new Map(run(startOf({ date, period: 1 }), startOf({ date, period: 51 }), HALF, (t) => { const s = storm(t, -1); return { WIND: Math.round(17000 * s), CCGT: Math.round(16500 * (1 - s) + 1500), NUCLEAR: 4300, BIOMASS: 2000, NPSHYD: 500, OTHER: 300, PS: 0, INTFR: Math.round(1500 * (1 - 2 * s)), INTELEC: 600, INTNED: Math.round(900 * (1 - 2 * s)), INTNSL: 1100, INTVKL: Math.round(1200 * (1 - 2 * s)), INTEW: -300, INTIRL: -250 }; }));
+export const mixBetween = async (a, b) => run(a, b, HALF, row).map((r) => r[1]);
+export const regionsBetween = async (a, b) => new Map(run(a, b, HALF, (t) => Object.fromEntries(GRAMS.map((g, i) => [i + 1, Math.round(g * (1.6 - storm(t, -1)))]))));
+export const windBetween = async (a, b) => {
+  const points = []; for (let lat = 50; lat <= 60; lat += 1.25) for (let lon = -10.5; lon <= 3; lon += 1.5) points.push([lat, lon]);
+  const times = run(a, b, H, (t) => t).map((x) => x[0]);
+  return { points, times, speed: points.map((p) => times.map((t) => 4 + 22 * storm(t, p[1]))), from: points.map((p) => times.map((t) => 200 + 60 * storm(t, p[1]))) };
+};
+export const unitBetween = async (id, a, b) => {
+  const u = id.replace(/^T_/, ''), k = live.findIndex((x) => x.units.includes(u)), x = live[k], j = x.units.indexOf(u);
+  const plans = run(a, b, HALF, (t) => segment(u, t, unitLevel(x, k, j, t))).map((r) => r[1]);
+  return { plans, acceptances: x.fuel === 'WIND' ? plans.filter((_, i) => i % 9 < 3).map((p) => ({ ...p, levelFrom: p.levelFrom * 0.4, levelTo: p.levelTo * 0.4, acceptanceNumber: 1 })) : [] };
+};
+export const irishUnits = async (now) => ({ at: half(now), units: Object.fromEntries(irish.flatMap((s, k) => s.units.map((u, j) => [u, run(half(now), half(now) + 3.5 * H, HALF / 2, (t) => Math.round({ wind: 26 + ((k * 5 + j) % 9) * 5, gas: k % 3 ? 210 : 0, hydro: 18, biomass: 60, storage: 0, solar: 0, other: 0 }[s.fuel] + Math.sin(t / 4e6 + k) * 4))]))) });
+export const area = async (outcode) => { if (outcode !== 'BS1') throw new Error('Sample mode knows only BS1'); return { outcode, name: 'Bristol', lat: 51.45, lon: -2.59, region: 11, regionName: 'South West England' }; };

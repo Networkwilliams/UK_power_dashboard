@@ -25,12 +25,6 @@ article.wide { grid-column: span 12; }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 7px; vertical-align: 4px; border-radius: 2px; background: var(--c); }
 .legend i.box { height: 11px; vertical-align: -1px; }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px); }
-.chart { position: relative; outline-offset: 4px; }
-.chart:focus-visible { outline: 2px solid var(--accent); }
-.chart svg, .chart canvas { display: block; width: 100%; }
-.chart text { font-size: 12px; fill: var(--quiet); }
-.chart text.strong { fill: var(--ink); font-size: 13px; }
-.grid { stroke: var(--rule); }
 .multi { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 26px; }
 .multi h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .multi h4 span { font-weight: 400; color: var(--quiet); }
@@ -42,10 +36,6 @@ th, td { padding: 4px 10px 4px 0; text-align: right; font-weight: 400; border-bo
 th:first-child, td:first-child { text-align: left; }
 thead th { position: sticky; top: 0; background: var(--paper); color: var(--quiet); }
 .plain td, .plain th { padding: 8px 10px 8px 0; font-size: 15px; }
-#tip { position: fixed; z-index: 5; left: 0; top: 0; max-width: 260px; padding: 8px 11px; border: 1px solid #35506a; border-radius: 6px; background: #0b1826; font-size: 13.5px; line-height: 1.45; pointer-events: none; font-variant-numeric: tabular-nums; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
-#tip b { display: block; font-weight: 600; }
-#tip .icon { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
-#tip span { display: flex; justify-content: space-between; gap: 18px; }
 footer { padding-top: 44px; padding-bottom: 40px; font-size: 13.5px; }
 footer p { max-width: 90ch; }
 #records { grid-template-columns: repeat(3, 1fr); }

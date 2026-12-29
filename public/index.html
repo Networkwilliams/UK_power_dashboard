@@ -18,7 +18,7 @@
 <aside id="panel">
   <header>
     <div class="top"><p class="brand">GB Grid Live <span id="sample" hidden>Sample</span></p>
-      <nav aria-label="Site"><a href="/" aria-current="page">Map</a><a href="/dash">Dashboard</a></nav></div>
+      <nav aria-label="Site"><a href="/" aria-current="page">Map</a><a href="/dash">Dashboard</a><a href="/wall">Wall</a></nav></div>
     <h1 id="headline">Reading the grid…</h1>
     <p id="asof" class="quiet"></p>
     <p id="notice" class="notice" hidden></p>
@@ -36,7 +36,17 @@
     <div><span>Wind turned down</span><b id="held">–</b></div>
   </section>
 
-  <section aria-labelledby="freq-h">
+  <section aria-labelledby="area-h" id="area">
+    <h2 id="area-h">Your area <span id="area-summary" class="quiet"></span><button id="area-clear" type="button" hidden>Clear</button></h2>
+    <div id="area-body" hidden></div>
+    <form id="area-form">
+      <label for="area-input" class="quiet">Postcode, or just the first half</label>
+      <div><input id="area-input" autocomplete="postal-code" placeholder="BS1" maxlength="9" required><button type="submit">Show</button></div>
+      <p id="area-note" class="quiet" role="status"></p>
+    </form>
+  </section>
+
+  <section aria-labelledby="freq-h" id="freq-section">
     <h2 id="freq-h">Frequency, last 30 minutes <b id="hz"></b></h2>
     <div id="freq"></div>
   </section>
@@ -45,7 +55,7 @@
     <summary>Cables abroad <span id="net" class="quiet"></span></summary>
     <table id="cables"><tbody></tbody></table>
   </details>
-  <details>
+  <details id="ireland-box">
     <summary>Island of Ireland <span id="ie" class="quiet"></span></summary>
     <table id="ireland"><tbody></tbody></table>
     <p class="quiet">Ireland and Northern Ireland share a separate grid, joined to Britain only by cables.</p>
@@ -54,7 +64,7 @@
     <summary>Carbon intensity by region</summary>
     <table id="regions"><tbody></tbody></table>
   </details>
-  <details>
+  <details id="feeds-box">
     <summary>Data sources <span id="health" class="quiet"></span></summary>
     <table id="feeds"><tbody></tbody></table>
     <p class="quiet" id="unplaced"></p>
@@ -63,9 +73,10 @@
     <summary>What is measured, and what is not</summary>
     <p><b>Measured:</b> output by fuel, cables abroad, frequency.</p>
     <p><b>Derived:</b> each station’s output, from its declared plan and the control room’s instructions. Metered figures take days to be published.</p>
-    <p><b>Estimated:</b> solar, small wind farms, regional carbon intensity.</p>
+    <p><b>Scheduled:</b> Irish power stations, from the market’s running plan. Their positions are approximate.</p>
+    <p><b>Estimated:</b> solar, small wind farms, regional carbon intensity. Each solar farm’s share is worked out from its size and the height of the sun, not from its weather.</p>
     <p><b>Illustrated:</b> the moving power on the lines. Nobody publishes this live, so it is a simplified model with no line limits or outages. The straight lines from wind farms to the grid are not real cable routes. Do not read a single line’s figure as fact.</p>
-    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by NESO Open Data and by EirGrid Group data. Neighbours: Energy-Charts.info (CC BY 4.0). Power cuts: National Grid, UK Power Networks, Northern Powergrid and SSEN. Coastlines, sea depth and towns: Natural Earth; shading near the coast is decorative. Not connected to any grid operator.</p>
+    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by NESO Open Data and by EirGrid Group data. Neighbours: Energy-Charts.info (CC BY 4.0). Power cuts: National Grid, UK Power Networks, Northern Powergrid and SSEN. Coastlines, sea depth and towns: Natural Earth; shading near the coast is decorative. Region borders: NESO. Postcode areas: postcodes.io. Irish power stations: SEMO, with places from the Global Power Plant Database (CC BY 4.0). Not connected to any grid operator.</p>
   </details>
 </aside>
 
@@ -74,8 +85,43 @@
   <label><input type="checkbox" data-layer="stations" checked> Stations</label>
   <label><input type="checkbox" data-layer="flow" checked> Power flow</label>
   <label><input type="checkbox" data-layer="weather" checked> Wind</label>
+  <label><input type="checkbox" data-layer="sky" checked> Day and night</label>
+  <label><input type="checkbox" data-layer="carbon"> Carbon</label>
   <label><input type="checkbox" data-layer="cuts"> Power cuts</label>
 </fieldset>
+<div id="carbon-key" hidden><i></i><span>0</span><span>Carbon, g/kWh</span><span>380</span></div>
+
+<button id="replay-open" type="button">Replay a past day</button>
+<section id="replay" aria-label="Replay a past day" hidden>
+  <div class="replay-row">
+    <button id="replay-play" type="button">Play</button>
+    <output id="replay-clock">00:00</output>
+    <input id="replay-slider" type="range" min="0" max="47" step="0.05" value="0" aria-label="Time of day">
+  </div>
+  <div class="replay-row">
+    <label>Day <input id="replay-date" type="date"></label>
+    <label>Speed <select id="replay-speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2.5">Fast</option></select></label>
+    <span id="replay-note" class="quiet" role="status"></span>
+    <button id="replay-close" type="button">Back to live</button>
+  </div>
+</section>
+
+<aside id="station" aria-labelledby="station-name" hidden>
+  <button id="station-close" type="button" aria-label="Close">×</button>
+  <h2 id="station-name"></h2>
+  <p id="station-fuel"></p>
+  <h3 id="station-title"></h3>
+  <div id="station-chart" class="chart"></div>
+  <div id="station-facts"></div>
+  <p id="station-note" class="quiet"></p>
+</aside>
+
+<section id="wall" hidden>
+  <div id="wall-scene"><h2 id="wall-title"></h2><div id="wall-card"></div></div>
+  <div id="wall-strip"></div>
+  <div id="wall-tools"><button id="wall-full" type="button">Full screen</button><a href="/">Leave wall display</a></div>
+</section>
+<div id="tip" role="status" hidden></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

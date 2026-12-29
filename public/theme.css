@@ -5,10 +5,24 @@
   --storage: #e8609a; --imports: #cfd9e0; --other: #8793a0;
 }
 .icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; color: var(--c); --bg: var(--sea); }
-.brand { white-space: nowrap; display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; color: var(--accent); }
-nav { display: flex; gap: 14px; }
+.brand { white-space: nowrap; display: flex; align-items: center; gap: 7px; margin: 0; font-weight: 600; color: var(--accent); }
+nav { display: flex; gap: 13px; }
 nav a { color: var(--quiet); text-decoration: none; padding: 3px 0; border-bottom: 2px solid transparent; }
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); border-color: var(--accent); }
 a:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .notice { margin: 0; padding: 10px 14px; border-radius: 6px; background: #4a3208; color: #ffe2a6; }
+.chart { position: relative; outline-offset: 4px; }
+.chart:focus-visible { outline: 2px solid var(--accent); }
+.chart svg, .chart canvas { display: block; width: 100%; }
+.chart text { font-size: 12px; fill: var(--quiet); }
+.chart text.strong { fill: var(--ink); font-size: 13px; }
+.grid { stroke: var(--rule); }
+#tip { position: fixed; z-index: 5; left: 0; top: 0; max-width: 260px; padding: 8px 11px; border: 1px solid #35506a; border-radius: 6px; background: #0b1826; font-size: 13.5px; line-height: 1.45; pointer-events: none; font-variant-numeric: tabular-nums; box-shadow: 0 6px 24px rgb(0 0 0 / 0.5); }
+#tip b { display: block; font-weight: 600; }
+#tip .icon { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+#tip span { display: flex; justify-content: space-between; gap: 18px; }
+button, select, input[type="date"], input:not([type]) { font: inherit; color: var(--ink); background: #13202f; border: 1px solid #35506a; border-radius: 5px; padding: 5px 11px; color-scheme: dark; }
+button { cursor: pointer; }
+button:hover { background: #1b2d41; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

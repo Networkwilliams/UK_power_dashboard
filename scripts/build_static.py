@@ -123,3 +123,17 @@ for name, depth in (("K_200", 200), ("J_1000", 1000), ("I_2000", 2000), ("H_3000
     fs = json.load(open(ne / f"geojson/ne_10m_bathymetry_{name}.geojson"))["features"]
     layer(unary_union([shape(f["geometry"]).buffer(0).intersection(clip) for f in fs]), 0.015, depth=depth)
 dump("sea.json", {"type": "FeatureCollection", "features": sea})
+
+# 6. Solar farms of 5 MW and up that were running when REPD Q2 2021 came out (OGL v3)
+farms = []
+for r in rows(src / "attribute_sources/renewable-energy-planning-database/renewable-energy-planning-database-q2-june-2021.csv", "latin-1"):
+    if r["Development Status (short)"] != "Operational" or r["Technology Type"] != "Solar Photovoltaics" or r["Country"] == "Northern Ireland":
+        continue
+    try:
+        mw = float(r["Installed Capacity (MWelec)"])
+        lon, lat = to_wgs.transform(float(r["X-coordinate"]), float(r["Y-coordinate"]))
+    except ValueError:
+        continue
+    if mw >= 5 and -8 < lon < 2 and 49.8 < lat < 59:
+        farms.append([" ".join(r["Site Name"].split()), round(lon, 3), round(lat, 3), mw])
+dump("solar.json", farms)

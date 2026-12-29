@@ -44,7 +44,7 @@ export async function register(_now, get = getJson) {
   return {
     at: Date.now(),
     units: list.filter((u) => u.nationalGridBmUnit).map((u) => ({
-      id: u.nationalGridBmUnit, name: u.bmUnitName, fuel: u.fuelType, type: u.bmUnitType,
+      id: u.nationalGridBmUnit, elexon: u.elexonBmUnit, name: u.bmUnitName, fuel: u.fuelType, type: u.bmUnitType,
       capacity: num(u.generationCapacity), interconnector: u.interconnectorId,
     })),
   };
@@ -74,9 +74,9 @@ export async function carbon(_now, get = getJson) {
 
 /** Sheffield Solar PV_Live: estimated national solar output, which Elexon cannot see. */
 export async function solar(_now, get = getJson) {
-  const { data } = await get('https://api.solar.sheffield.ac.uk/pvlive/api/v4/gsp/0');
-  const [, at, mw] = data[0];
-  return { at: Date.parse(at), mw: Math.max(0, mw ?? 0) };
+  const { data } = await get('https://api.solar.sheffield.ac.uk/pvlive/api/v4/gsp/0?extra_fields=capacity_mwp');
+  const [, at, mw, capacity] = data[0];
+  return { at: Date.parse(at), mw: Math.max(0, mw ?? 0), capacity: capacity ?? null };
 }
 
 /** NESO: estimated output of small wind farms on local networks, per half hour. */
@@ -90,9 +90,10 @@ export async function embeddedWind(now = Date.now(), get = getJson) {
 }
 
 /** Open-Meteo: wind at turbine height and cloud on a coarse grid (free tier is non-commercial). */
+const GRID = [];
+for (let lat = 50; lat <= 60; lat += 1.25) for (let lon = -10.5; lon <= 3; lon += 1.5) GRID.push([lat, lon]);
 export async function weather(_now, get = getJson) {
-  const pts = [];
-  for (let lat = 50; lat <= 60; lat += 1.25) for (let lon = -7.5; lon <= 3; lon += 1.5) pts.push([lat, lon]);
+  const pts = GRID;
   const list = await get('https://api.open-meteo.com/v1/forecast'
     + `?latitude=${pts.map((p) => p[0])}&longitude=${pts.map((p) => p[1])}`
     + '&current=wind_speed_100m,wind_direction_100m,cloud_cover&wind_speed_unit=ms&timezone=GMT');
@@ -378,4 +379,80 @@ export async function cutsSsen(now = Date.now(), get = getJson) {
       customers: num(r.affectedCustomerCount) ?? r.affectedAreas?.length ?? 0, planned: /psi|planned/i.test(r.type ?? ''), since: r.loggedAtUtc ?? r.loggedAt ?? '', area: r.name ?? r.networkRegion ?? 'SSEN area',
     })).filter((c) => c.lat && c.lon),
   };
+}
+
+/* ---------- Irish power stations ---------- */
+/** SEMO BM-163: each unit's running schedule, issued every 15 minutes for the next few hours. */
+export function readSchedule(xml) {
+  const units = new Map();
+  for (const [row] of xml.matchAll(/<PUB_RTCOperationalSchedule\s[^>]*>/g)) {
+    const a = (k) => row.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1];
+    const id = a('ResourceName'), mw = num(a('ScheduledQuantity')), start = a('StartTime');
+    if (!id?.startsWith('GU_') || mw === null || !start) continue;
+    const at = fromLondon(start.length > 10 ? start.slice(0, 19) : `${a('DeliveryDate')}T${start}`);
+    if (!units.has(id)) units.set(id, []);
+    units.get(id).push([at, Math.round(mw * 10) / 10]);
+  }
+  for (const list of units.values()) list.sort((x, y) => x[0] - y[0]);
+  return units;
+}
+export async function irishUnits(now = Date.now(), get = getJson) {
+  const { items } = await get('https://reports.sem-o.com/api/v1/documents/static-reports?DPuG_ID=BM-163&page_size=6&sort_by=PublishTime&order_by=DESC');
+  const starts = (name) => { const m = name.match(/_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)\.xml$/); return m ? fromLondon(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00`) : 0; };
+  // Issued half an hour early: use the newest one that has already begun.
+  const list = some(items, 'SEMO schedule').map((i) => ({ name: i.ResourceName, t: starts(i.ResourceName) })).filter((i) => i.t);
+  const pick = list.filter((i) => i.t <= now).sort((a, b) => b.t - a.t)[0] ?? list.at(-1);
+  if (!pick || !/^[\w.-]+$/.test(pick.name)) throw new Error('SEMO sent no usable schedule');
+  const units = readSchedule(await get(`https://reports.sem-o.com/documents/${pick.name}`, { as: 'text', timeout: 60_000 }));
+  if (!units.size) throw new Error('SEMO schedule was empty');
+  return { at: pick.t, units: Object.fromEntries(units) };
+}
+
+/* ---------- one past day, for replay ---------- */
+const spQuery = (s) => `settlementDate=${s.date}&settlementPeriod=${s.period}&format=json`;
+export const plansIn = async (s, get = getJson) => (await get(`${ELEXON}/balancing/physical/all?dataset=PN&${spQuery(s)}`, { timeout: 60_000 })).data ?? [];
+export const acceptancesIn = async (s, get = getJson) => (await get(`${ELEXON}/balancing/acceptances/all?${spQuery(s)}`, { timeout: 60_000 })).data ?? [];
+
+/** Half-hourly output by fuel and flow on each cable, keyed by start time. */
+export async function fuelDay(date, get = getJson) {
+  const { data } = await get(`${ELEXON}/datasets/FUELHH?settlementDateFrom=${date}&settlementDateTo=${date}&format=json`);
+  const out = new Map();
+  for (const r of some(data, 'FUELHH')) { const t = Date.parse(r.startTime); if (!out.has(t)) out.set(t, {}); out.get(t)[r.fuelType] = r.generation; }
+  return out;
+}
+/** NESO's mix between two times, as rows in MIX_COLUMNS order. */
+export async function mixBetween(from, to, get = getJson) {
+  return mixRows(await get(mixQuery(from).replace(encodeURIComponent('ORDER BY'), encodeURIComponent(`AND "DATETIME" < '${new Date(to).toISOString().slice(0, 19)}' ORDER BY`))));
+}
+/** Carbon intensity in each region through a day, keyed by start time. */
+export async function regionsBetween(from, to, get = getJson) {
+  const { data } = await get(`https://api.carbonintensity.org.uk/regional/intensity/${iso(from + MIN)}/${iso(to)}`);
+  return new Map(some(data, 'Regional carbon').map((s) => [Date.parse(s.from), Object.fromEntries(s.regions.map((r) => [r.regionid, r.intensity.forecast]))]));
+}
+/** Hourly wind through a past day. Recent days and older ones live in different archives. */
+export async function windBetween(from, to, now = Date.now(), get = getJson) {
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const base = now - from < 80 * DAY ? 'https://api.open-meteo.com/v1/forecast' : 'https://archive-api.open-meteo.com/v1/archive';
+  const list = await get(`${base}?latitude=${GRID.map((p) => p[0])}&longitude=${GRID.map((p) => p[1])}&start_date=${day(from)}&end_date=${day(to - 1)}&hourly=wind_speed_100m,wind_direction_100m&wind_speed_unit=ms&timezone=GMT`, { timeout: 60_000 });
+  return {
+    points: GRID,
+    times: list[0].hourly.time.map((t) => Date.parse(`${t}Z`)),
+    speed: list.map((r) => r.hourly.wind_speed_100m), from: list.map((r) => r.hourly.wind_direction_100m),
+  };
+}
+
+/* ---------- one unit's past week, for station pages ---------- */
+export async function unitBetween(elexonId, from, to, get = getJson) {
+  const q = `bmUnit=${encodeURIComponent(elexonId)}&from=${iso(from)}&to=${iso(to)}&format=json`;
+  const [p, b] = await Promise.all([get(`${ELEXON}/balancing/physical?${q}&dataset=PN`), get(`${ELEXON}/balancing/acceptances?${q}`)]);
+  return { plans: p.data ?? [], acceptances: b.data ?? [] };
+}
+
+/* ---------- your area ---------- */
+/** Only the first half of a postcode is ever sent, which covers thousands of homes. */
+export async function area(outcode, get = getJson) {
+  const [place, carbon] = await Promise.all([get(`https://api.postcodes.io/outcodes/${outcode}`), get(`https://api.carbonintensity.org.uk/regional/postcode/${outcode}`)]);
+  const p = place.result, r = carbon.data?.[0];
+  if (!p?.latitude || !r) throw new Error('No such postcode area in Great Britain');
+  return { outcode, name: (p.admin_district?.[0] ?? outcode).replace(/, (City|County) of$/, ''), lat: p.latitude, lon: p.longitude, region: r.regionid, regionName: r.shortname };
 }

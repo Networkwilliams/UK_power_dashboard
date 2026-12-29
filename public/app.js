@@ -1,5 +1,9 @@
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 import { icon, addIcons } from '/icons.js';
+import { carbon, gradient } from '/ramp.js';
+import { CORNERS, skyImage, solarFarms } from '/sky.js';
+import { setupReplay } from '/replay.js';
+import { setupStation, setupArea } from '/places.js';
 
 const FUELS = { wind: 'Wind', gas: 'Gas', nuclear: 'Nuclear', biomass: 'Biomass', solar: 'Solar', hydro: 'Hydro', storage: 'Storage', imports: 'Imports', other: 'Other' };
 const css = getComputedStyle(document.documentElement);
@@ -13,7 +17,8 @@ const getJson = async (url) => { const r = await fetch(url); if (!r.ok) throw ne
 const points = (list, props) => ({ type: 'FeatureCollection', features: list.map((x) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: props(x) })) });
 const none = points([], () => ({}));
 
-let snap = null, grid = null;
+let snap = null, grid = null, liveSnap = null, farms = [];
+const wall = location.pathname.startsWith('/wall');
 
 /* ---------- map ---------- */
 const byFuel = ['match', ['get', 'fuel'], ...Object.entries(COLOUR).flat(), COLOUR.other];
@@ -34,6 +39,9 @@ const map = new maplibregl.Map({
     sources: {
       land: { type: 'geojson', data: '/data/land.json' },
       water: { type: 'geojson', data: '/data/sea.json', attribution: 'Natural Earth' },
+      regions: { type: 'geojson', data: none },
+      sky: { type: 'image', url: skyImage(Date.now()), coordinates: CORNERS },
+      farms: { type: 'geojson', data: none },
       lines: { type: 'geojson', data: none, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
       links: { type: 'geojson', data: none },
       cables: { type: 'geojson', data: none },
@@ -49,10 +57,14 @@ const map = new maplibregl.Map({
       { id: 'depth-lines', type: 'line', source: 'water', filter: ['has', 'depth'], paint: { 'line-color': '#2f6580', 'line-width': 0.7, 'line-opacity': 0.42 } },
       { id: 'surf', type: 'line', source: 'land', paint: { 'line-color': '#4fb4cf', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-opacity': 0.34 } },
       { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#131d29', '#0e161f'] } },
+      { id: 'sky', type: 'raster', source: 'sky', paint: { 'raster-fade-duration': 0, 'raster-opacity': 0.9 } },
+      { id: 'carbon', type: 'fill', source: 'regions', layout: { visibility: 'none' }, paint: { 'fill-color': ['to-color', ['feature-state', 'colour'], 'rgba(0,0,0,0)'], 'fill-opacity': 0.8 } },
+      { id: 'carbon-edge', type: 'line', source: 'regions', layout: { visibility: 'none' }, paint: { 'line-color': '#0a1320', 'line-width': 1.4 } },
       { id: 'coast', type: 'line', source: 'land', paint: { 'line-color': ['match', ['get', 'iso'], 'GBR', '#5f93ab', '#33566a'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 1.4] } },
       { id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4d6880', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 1.3], 'line-opacity': ['match', ['get', 'kv'], 400, 0.7, 0.45] } },
       // A soft band under each line: wider and brighter where the model puts more power.
       { id: 'lines-glow', type: 'line', source: 'lines', filter: ['>', ['get', 'mw'], 0], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': byFuel, 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 4, 9, 9], 'line-opacity': ['interpolate', ['linear'], ['get', 'mw'], 0, 0.05, 3000, 0.36], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['get', 'mw'], 0, 2, 4000, 9], 9, ['interpolate', ['linear'], ['get', 'mw'], 0, 5, 4000, 22]] } },
+      { id: 'farms', type: 'circle', source: 'farms', paint: { 'circle-color': COLOUR.solar, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['get', 'mw'], 0, 1, 20, 3.4], 9, ['interpolate', ['linear'], ['get', 'mw'], 0, 2, 50, 11]], 'circle-blur': 0.5, 'circle-opacity': ['interpolate', ['linear'], ['get', 'share'], 0, 0.12, 0.03, 0.55, 0.35, 1] } },
       { id: 'links', type: 'line', source: 'links', paint: { 'line-color': byFuel, 'line-width': 0.8, 'line-opacity': 0.3 } },
       { id: 'cables', type: 'line', source: 'cables', paint: { 'line-color': COLOUR.imports, 'line-width': 0.9, 'line-opacity': 0.35 } },
       { id: 'lines-hit', type: 'line', source: 'lines', paint: { 'line-width': 12, 'line-opacity': 0 } },
@@ -67,7 +79,7 @@ const map = new maplibregl.Map({
   },
 });
 // The panel floats over the map, so centre the view on what it leaves uncovered.
-const pad = () => map.setPadding(small.matches ? { left: 0, bottom: innerHeight * 0.44 } : { left: 372, bottom: 0 });
+const pad = () => map.setPadding(wall ? { left: small.matches ? 0 : innerWidth * 0.42, bottom: small.matches ? innerHeight * 0.5 : innerHeight * 0.13 } : small.matches ? { left: 0, bottom: innerHeight * 0.44 } : { left: 372, bottom: document.body.classList.contains('replaying') ? 120 : 0 });
 pad();
 small.addEventListener('change', pad);
 map.touchZoomRotate.disableRotation();
@@ -77,13 +89,14 @@ map.addControl(new maplibregl.AttributionControl({ compact: true }));
 const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '300px' });
 const card = {
   stations: (p) => {
-    const s = snap.stations.list.find((x) => x.id === p.id);
+    const s = findStation(p.id);
     if (!s) return '';
+    if (s.irish) return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} scheduled now</p><p class="quiet">Click for more</p>`;
     const told = s.units.some((u) => u.instructed);
-    return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} now</p>
+    return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} ${s.past ? 'then' : 'now'}</p>
       <p class="quiet">Planned ${power(s.plan)}${s.capacity ? `, capacity ${power(s.capacity)}` : ''}</p>
       ${told ? `<p class="quiet">Under control room instruction${s.mw < s.plan ? ': turned down' : s.mw > s.plan ? ': turned up' : ''}</p>` : ''}
-      ${s.placed === 'dictionary' ? '' : `<p class="quiet">Position set by ${esc(s.placed)}</p>`}`;
+      <p class="quiet">Click for its history</p>`;
   },
   'cables-hit': (p) => `<b>${esc(p.name)}</b><p style="--c:${COLOUR.imports}">${icon('imports')}${p.mw >= 0 ? 'Importing' : 'Exporting'} ${power(Math.abs(p.mw))} ${p.mw >= 0 ? 'from' : 'to'} ${esc(p.country)}</p>`,
   cuts: (p) => `<b>${p.planned ? 'Planned work' : 'Power cut'}</b><p>${esc(p.area)}: about ${p.customers} customer${p.customers === 1 ? '' : 's'}</p><p class="quiet">${esc(p.source)}, since ${esc(String(p.since ?? '').slice(0, 16).replace('T', ' '))}</p>`,
@@ -92,9 +105,12 @@ const card = {
     return f ? `<b>${p.kv} kV line</b><p>About ${power(Math.abs(f[1]))} in our model</p><p class="quiet">${f[2].map(([k, v]) => `${FUELS[k]} ${Math.round(v * 100)}%`).join(', ')}. An illustration, not a measurement.</p>` : '';
   },
 };
+card.farms = (p) => `<b>${esc(p.name)}</b><p style="--c:${COLOUR.solar}">${icon('solar')}Solar farm, ${Math.round(p.size)} MW at full power</p><p class="quiet">About ${p.mw < 1 ? p.mw.toFixed(1) : Math.round(p.mw)} MW, estimated from the sun and national output</p>`;
+card.carbon = (p) => { const r = snap.carbon?.regions.find((x) => x.id === p.id), name = liveSnap?.carbon?.regions.find((x) => x.id === p.id)?.name; return r ? `<b>${esc(name ?? 'This region')}</b><p>${r.intensity} grams of CO₂ per kWh</p>` : ''; };
+const findStation = (id) => snap?.stations?.list.find((x) => x.id === id) ?? snap?.irishStations?.find((x) => x.id === id);
 card.badges = card.stations;
 card.plugs = card['cables-hit'];
-const HIT = ['cuts', 'badges', 'plugs', 'stations', 'cables-hit', 'lines-hit'];
+const HIT = ['cuts', 'badges', 'plugs', 'stations', 'cables-hit', 'farms', 'lines-hit', 'carbon'];
 const inspect = (e) => {
   const hits = map.queryRenderedFeatures(e.point, { layers: HIT });
   const hit = HIT.map((id) => hits.find((f) => f.layer.id === id)).find(Boolean);
@@ -104,13 +120,18 @@ const inspect = (e) => {
   popup.setLngLat(hit.geometry.type === 'Point' ? hit.geometry.coordinates : e.lngLat).setHTML(html).addTo(map);
 };
 map.on('mousemove', inspect);
-map.on('click', inspect);
+map.on('click', (e) => {
+  const hit = map.queryRenderedFeatures(e.point, { layers: ['badges', 'stations'] })[0], s = hit && findStation(hit.properties.id);
+  if (!s || wall) return inspect(e);
+  popup.remove(); stationPage.show(s);
+});
 
 /* ---------- layer switches ---------- */
 const shown = (name) => document.querySelector(`[data-layer="${name}"]`).checked;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
-  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], flow: ['lines-glow', 'links'] }[layer] ?? [];
+  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
+  if (layer === 'carbon') $('carbon-key').hidden = !e.target.checked || wall;
   for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
   redraw = true;
 });
@@ -273,25 +294,42 @@ function frequencyChart({ series }) {
   };
   $('freq').onpointerleave = () => { out.hidden = true; };
 }
+/** Sun, shade and solar farms for the moment being shown. */
+let lit = 0;
+function renderSky(t) {
+  if (Math.abs(t - lit) < 240_000) return;
+  lit = t;
+  map.getSource('sky').updateImage({ url: skyImage(t) });
+}
+function renderFarms(t) {
+  if (!snap.solar || !farms.length) return;
+  const fleet = snap.solar.capacity ?? liveSnap?.solar?.capacity;
+  map.getSource('farms').setData(points(solarFarms(farms, snap.solar.mw, fleet, t), (f) => ({ name: f.name, size: f.size, mw: f.mw, share: f.mw / f.size })));
+}
 function render() {
-  $('sample').hidden = !snap.sample;
+  const t = snap.t ?? Date.now();
+  $('sample').hidden = !(snap.sample ?? liveSnap?.sample);
+  renderSky(t); renderFarms(t);
+  for (const r of snap.carbon?.regions ?? []) if (r.id <= 14) map.setFeatureState({ source: 'regions', id: r.id }, { colour: carbon(r.intensity) });
+  areaPanel.render(snap);
   const n = snap.national;
   if (n) {
     const { rows, total } = mixTable(n);
     const [f, v] = rows[0];
     $('headline').textContent = `${f === 'imports' ? 'Imports are' : `${FUELS[f]} is`} meeting ${Math.round((v / total) * 100)}% of Britain’s electricity needs.`;
-    $('asof').textContent = `Generation at ${clock(n.at)}, UK time`;
+    $('asof').textContent = snap.replay ? `Replaying ${new Date(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' })}, ${clock(t)}` : `Generation at ${clock(n.at)}, UK time`;
     $('demand').textContent = gw(n.demand);
     const net = n.netImports;
     $('net').textContent = `${net >= 0 ? 'importing' : 'exporting'} ${power(Math.abs(net))} net`;
     $('cables').tBodies[0].innerHTML = [...snap.interconnectors].sort((a, b) => b.mw - a.mw).map((c) => `<tr><th scope="row">${c.name}, ${c.country}</th><td>${c.mw > 0 ? '+' : c.mw < 0 ? '−' : ''}${Math.abs(c.mw).toLocaleString('en-GB')} MW</td></tr>`).join('');
   }
+  if (!snap.price) $('price').textContent = '–';
   if (snap.price) $('price').textContent = `£${snap.price.gbpPerMWh.toFixed(2)}/MWh`.replace('£-', '−£');
   if (snap.frequency) { $('hz').textContent = `${snap.frequency.hz.toFixed(2)} Hz`; frequencyChart(snap.frequency); }
   if (snap.carbon) {
     const all = snap.carbon.regions;
     $('carbon').textContent = `${all.find((r) => r.id === 18)?.intensity ?? '–'} g/kWh`;
-    $('regions').tBodies[0].innerHTML = all.filter((r) => r.id <= 14).sort((a, b) => a.intensity - b.intensity).map((r) => `<tr><th scope="row">${esc(r.name)}</th><td>${r.intensity} g/kWh</td></tr>`).join('');
+    $('regions').tBodies[0].innerHTML = all.filter((r) => r.id <= 14).map((r) => ({ ...r, name: r.name ?? liveSnap?.carbon?.regions.find((x) => x.id === r.id)?.name })).sort((a, b) => a.intensity - b.intensity).map((r) => `<tr><th scope="row">${esc(r.name)}</th><td>${r.intensity} g/kWh</td></tr>`).join('');
   }
   if (snap.stations) {
     $('held').textContent = power(snap.stations.turnedDownWind);
@@ -308,7 +346,7 @@ function render() {
   const warn = snap.warnings?.[0];
   $('notice').hidden = !warn;
   if (warn) $('notice').textContent = `Notice from the control room: ${warn.type.toLowerCase()}, ${clock(warn.from)} to ${clock(warn.to)}.`;
-  map.getSource('stations').setData(points((snap.stations?.list ?? []).filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
+  map.getSource('stations').setData(points([...(snap.stations?.list ?? []), ...(snap.irishStations ?? [])].filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
   map.getSource('cuts').setData(points(snap.cuts ?? [], ({ lat, lon, ...p }) => p));
   map.getSource('cables').setData(lines(snap.interconnectors ?? [], (c) => [c.at, c.far], (c) => ({ name: c.name, country: c.country, mw: c.mw })));
   map.getSource('landings').setData(points((snap.interconnectors ?? []).map((c) => ({ ...c, lon: c.at[0], lat: c.at[1] })), (c) => ({ name: c.name, country: c.country, mw: c.mw })));
@@ -319,31 +357,58 @@ function render() {
   }
   redraw = true;
 }
-function renderStatus({ feeds, grid: g }) {
-  const all = [...feeds, { label: 'Transmission lines', source: 'OpenStreetMap', status: g.status, error: g.error }];
+function renderStatus({ feeds, grid: g, regions: r }) {
+  const all = [...feeds, { label: 'Transmission lines', source: 'OpenStreetMap', status: g.status, error: g.error }, { label: 'Region borders', source: 'NESO', status: r.status, error: r.error }];
   const bad = all.filter((f) => ['late', 'down'].includes(f.status)).length;
   $('health').textContent = bad ? `${bad} not updating` : all.some((f) => f.status === 'starting') ? 'starting up' : 'all working';
   const age = (s) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
   $('feeds').tBodies[0].innerHTML = all.map((f) => `<tr><th scope="row">${f.label}<small>${f.source}${f.kind ? `, ${f.kind}` : ''}</small></th>
     <td>${f.status === 'ok' ? (f.ageSeconds != null ? `${age(f.ageSeconds)} old` : 'Loaded') : f.status === 'starting' ? 'Starting' : `<span class="bad" title="${esc(f.error)}">${f.status === 'late' ? 'Late' : 'Down'}</span>`}</td></tr>`).join('');
 }
+/* ---------- replay, station pages, your area ---------- */
+let regions = null, home = null;
+const replay = setupReplay({
+  cables: new Proxy({}, { get: (_, code) => liveSnap?.interconnectors?.find((c) => c.code === code) ?? { name: code, country: '', at: [0, 0], far: [0, 0] } }),
+  show: (s) => { snap = s; render(); },
+  live: () => { stationPage.close(); if (liveSnap) { snap = liveSnap; lit = 0; render(); } },
+  layout: () => { const c = map.getCenter(); pad(); map.setCenter(c); },
+  onDay: () => { stationPage.close(); popup.remove(); },
+});
+const stationPage = setupStation({ fuels: FUELS, colours: COLOUR, replay: () => replay });
+const areaPanel = setupArea({
+  colours: COLOUR,
+  fly: (center, zoom) => map.flyTo({ center, zoom, duration: 2500 }),
+  mark: (a) => {
+    home?.remove(); home = null;
+    if (!a) return;
+    const el = document.createElement('div'); el.className = 'home';
+    home = new maplibregl.Marker({ element: el }).setLngLat([a.lon, a.lat]).addTo(map);
+  },
+});
+areaPanel.snap = () => snap;
+document.querySelector('#carbon-key i').style.background = gradient;
+const setLayer = (name, on) => { const box = document.querySelector(`[data-layer="${name}"]`); if (box.checked !== on) { box.checked = on; box.dispatchEvent(new Event('change', { bubbles: true })); } };
+
 async function refresh() {
   try {
     grid ??= await getJson('/api/grid').catch(() => null);
     const [s, status] = await Promise.all([getJson('/api/snapshot'), getJson('/api/status')]);
-    snap = s;
-    render(); renderStatus(status);
+    liveSnap = s;
+    renderStatus(status);
+    if (!replay.active) { snap = s; render(); }
+    if (!regions) { regions = await getJson('/api/regions').catch(() => null); if (regions) map.getSource('regions').setData(regions); }
   } catch (err) {
     console.error(err);
     $('health').textContent = 'cannot reach the server';
     $('asof').textContent = 'Cannot reach the server. Retrying.';
   }
-  setTimeout(refresh, snap?.national && snap?.stations ? 60_000 : 5_000);
+  setTimeout(refresh, liveSnap?.national && liveSnap?.stations ? 60_000 : 5_000);
 }
 map.on('styleimagemissing', () => {}); // badges arrive a moment after the map does
 map.on('load', async () => {
   resize();
-  const towns = await getJson('/data/towns.json');
+  const [towns, solar] = await Promise.all([getJson('/data/towns.json'), getJson('/data/solar.json')]);
+  farms = solar;
   const LABEL = ['London', 'Birmingham', 'Manchester', 'Glasgow', 'Cardiff', 'Bristol', 'Newcastle', 'Aberdeen', 'Inverness', 'Plymouth', 'Norwich'];
   for (const t of towns.filter((x) => LABEL.includes(x.name))) {
     const el = document.createElement('div');
@@ -357,6 +422,10 @@ map.on('load', async () => {
   }
   requestAnimationFrame(frame);
   refresh();
+  if (wall) import('/wall.js').then(({ startWall }) => startWall({ map, snap: () => liveSnap, area: () => areaPanel.area, fuels: FUELS, colours: COLOUR, layer: setLayer }));
+  // A link such as /?replay=2026-12-28 opens that day.
+  const day = new URLSearchParams(location.search).get('replay');
+  if (day && !wall) replay.start(day);
   // Blades turn faster when Britain is getting more from the wind (20 GW is a very windy day).
   await addIcons(map, COLOUR, '#0a1320', { pace: () => Math.min(1, (snap?.national?.mix.wind ?? 0) / 20_000), still: () => still.matches });
 });

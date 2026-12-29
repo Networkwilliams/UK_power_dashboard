@@ -82,7 +82,7 @@ test('each feed parser reads the shape its API returns', async () => {
   const f = await sources.fuel(now, reply({ data: [{ startTime: '2026-12-28T22:40:00Z', fuelType: 'WIND', generation: 16798 }, { startTime: '2026-12-28T22:35:00Z', fuelType: 'WIND', generation: 16773 }] }));
   assert.equal(f.values.WIND, 16798);
   const s = await sources.solar(now, reply({ meta: ['gsp_id', 'datetime_gmt', 'generation_mw'], data: [[0, '2026-12-28T22:00:00Z', 0.0]] }));
-  assert.deepEqual(s, { at: T('2026-12-28T22:00:00Z'), mw: 0 });
+  assert.deepEqual(s, { at: T('2026-12-28T22:00:00Z'), mw: 0, capacity: null });
   const rec = (TIME_GMT, mw) => ({ DATE_GMT: '2026-12-28T00:00:00', TIME_GMT, EMBEDDED_WIND_FORECAST: mw, EMBEDDED_WIND_CAPACITY: 5908 });
   assert.equal((await sources.embeddedWind(now, reply({ result: { records: [rec('22:30', 3539), rec('23:00', 3500)] } }))).mw, 3500);
   const cut = await sources.cutsNationalGrid(now, reply({ result: { records: [{ 'Incident ID': 'INCD-1', 'Confirmed Off': 0, 'Predicted Off': 65, Planned: 'false', 'Location Latitude': 51.12756, 'Location Longitude': -2.973794, Region: 'South West' }] } }));
@@ -185,4 +185,89 @@ test('the dashboard endpoint has every section', async () => {
   assert.ok(Math.abs(d.year.shares.reduce((a, b) => a + b, 0) - 1) < 1e-9);
   assert.ok(d.year.days.length >= 365 && d.year.carbon[5][1].length === 48);
   assert.equal(d.prices.complete, true);
+});
+
+test('National Grid coordinates convert to within a few metres', async () => {
+  const { fromOsgb, toRegions, regionId } = await import('../src/regions.mjs');
+  // Reference values from PROJ.
+  for (const [e, n, lon, lat] of [[361441, 182991, -2.557424, 51.544488], [530000, 180000, -0.128354, 51.503991], [259000, 665000, -4.254221, 55.857507], [447000, 1141000, -1.155329, 60.150796], [135000, 25000, -5.704407, 50.065936]]) {
+    const [x, y] = fromOsgb(e, n);
+    assert.ok(Math.hypot((x - lon) * 111320 * Math.cos(lat * Math.PI / 180), (y - lat) * 111320) < 8, `${e},${n} -> ${x},${y}`);
+  }
+  assert.equal(regionId({ ID: 22, Name: '_L' }), 11);
+  assert.equal(regionId({ Area: 'South Wales', DNO: 'NGED' }), 7);
+  assert.equal(regionId({ Area: 'South West England' }), 11);
+  assert.equal(regionId({ Area: 'South England' }), 12);
+  assert.equal(regionId({ OBJECTID: 3, Name: 'Atlantis' }), null);
+  const sq = [[350000, 150000], [400000, 150000], [400000, 200000], [350000, 200000], [350000, 150000]];
+  const out = toRegions({ features: [{ type: 'Feature', properties: { ID: 22 }, geometry: { type: 'Polygon', coordinates: [sq] } }] });
+  assert.equal(out.features[0].properties.id, 11);
+  assert.ok(out.features[0].geometry.coordinates[0][0].length >= 4);
+});
+
+test('SEMO schedules: the right units at the right time', async () => {
+  // Attributes as in SEMO's real file of 29 December 2026.
+  const row = (id, start, q) => `<PUB_RTCOperationalSchedule ROW="1" PublishTime="2026-12-29T00:47:01" ParticipantName="PT_400021" ResourceName="${id}" ResourceType="GEN" DeliveryDate="2026-12-29" TradeDate="2026-12-29" StartTime="2026-12-29T${start}" EndTime="x" ScheduledQuantity="${q}" RunType="RTC"/>`;
+  const xml = `<OutboundData>${row('GU_400020', '01:30:00', '6.2')}${row('GU_400020', '01:15:00', '5.715')}${row('I_ROIEWIC', '01:15:00', '4.769')}</OutboundData>`;
+  assert.deepEqual([...sources.readSchedule(xml)], [['GU_400020', [[T('2026-12-29T01:15:00Z'), 5.7], [T('2026-12-29T01:30:00Z'), 6.2]]]]);
+  const asked = [];
+  const get = async (url) => { asked.push(url); return url.includes('static-reports') ? { items: ['202612290130', '202612290115', '202612290100'].map((t) => ({ ResourceName: `PUB_RTCOperationalSchedule_${t}.xml` })) } : xml; };
+  const got = await sources.irishUnits(T('2026-12-29T01:20:00Z'), get);
+  assert.equal(got.at, T('2026-12-29T01:15:00Z'));
+  assert.ok(asked[1].endsWith('_202612290115.xml'), 'not one that has yet to begin');
+});
+
+test('replay refuses bad dates and rebuilds a past day', async () => {
+  const { refuse } = await import('../src/replay.mjs');
+  const now = T('2026-12-29T01:00:00Z');
+  assert.equal(refuse('2026-12-28', now), null);
+  for (const bad of ['2026-12-29', '2026-02-30', '../../etc', '2020-01-01', '']) assert.ok(refuse(bad, now), bad);
+  const store = await filled();
+  store.setGrid({ nodes: [[-4, 57], [-2, 53], [0, 51.5]], edges: [{ a: 0, b: 1, kv: 400, km: 450, path: [[-4, 57], [-2, 53]] }, { a: 1, b: 2, kv: 400, km: 220, path: [[-2, 53], [0, 51.5]] }] });
+  const day = settlement(Date.now() - 3 * 86_400_000).date;
+  const job = store.replay.open(day);
+  await store.replay.queue;
+  assert.equal(job.error, null);
+  const d = job.data;
+  assert.equal(d.times.length, d.stations[0].mw.length);
+  assert.equal(d.flow.length, d.times.length);
+  assert.ok(d.regions[10][11] > 0 && d.wind.speed.length === d.wind.points.length && d.turnedDown[20] > 0);
+  // One missing extra must not lose the day.
+  store.replay.fetchers = { ...demo, windBetween: async () => { throw new Error('x'); } };
+  store.replay.jobs.clear();
+  const again = store.replay.open(day);
+  await store.replay.queue;
+  assert.equal(again.data.wind, null);
+  assert.ok(again.data.stations.length > 50);
+});
+
+test('replay covers the 46 and 50 half hour days', async () => {
+  const store = await filled();
+  const slots = async (date) => { const job = { done: 0 }; return (await store.replay.build(date, job)).times; };
+  const spring = await slots('2026-03-29'), autumn = await slots('2026-10-25');
+  assert.equal(spring.length, 46);
+  assert.equal(autumn.length, 50);
+  assert.equal(new Date(autumn[0]).toISOString(), '2026-10-24T23:00:00.000Z');
+});
+
+test('station pages, area lookup and their routes', async (t) => {
+  const store = await filled();
+  const app = createApp(store).listen(0);
+  t.after(() => app.close());
+  const get = async (p) => { const r = await fetch(`http://127.0.0.1:${app.address().port}${p}`); return [r.status, await r.json()]; };
+  const wind = store.snapshot().stations.list.find((s) => s.fuel === 'wind' && s.mw > 0);
+  const [code, page] = await get(`/api/station/${encodeURIComponent(wind.id)}`);
+  assert.equal(code, 200);
+  assert.equal(page.series.length, 48);
+  assert.ok(page.week.heldShare > 0.2 && page.week.heldShare < 0.5 && page.week.lost > 0, JSON.stringify(page.week));
+  assert.equal((await get('/api/station/nope'))[0], 404);
+  assert.equal((await get('/api/station/ie-poolbeg'))[1].series.length, 14);
+  assert.equal((await get('/api/area/bs1'))[1].region, 11);
+  assert.equal((await get('/api/area/BS1%202AA'))[0], 400, 'a full postcode is refused');
+  assert.equal((await get('/api/area/ZZ9'))[0], 404);
+  assert.equal((await get('/api/replay/2026-13-01'))[0], 400);
+  const [first] = await get(`/api/replay/${settlement(Date.now() - 86_400_000).date}`);
+  assert.equal(first, 202);
+  await store.replay.queue;
+  assert.ok(store.snapshot().irishStations.length > 150);
 });
