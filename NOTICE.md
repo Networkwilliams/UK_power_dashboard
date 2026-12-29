@@ -12,13 +12,15 @@ Fetched while running:
 - Ireland: supported by EirGrid Group data. Balancing price and station schedules from SEMO.
 - Region borders: distribution licence areas, supported by National Energy System Operator Open Data.
 - Postcode areas: postcodes.io. Contains OS data © Crown copyright and database right, Royal Mail data © Royal Mail copyright and database right, and National Statistics data © Crown copyright and database right.
+- Solar farms: Renewable Energy Planning Database, Department for Energy Security and Net Zero. Contains public sector information licensed under the Open Government Licence v3.0.
+- Weather warnings: [Met Office](https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings), © Crown copyright.
 - Live power cuts: open data from National Grid Electricity Distribution, UK Power Networks, Northern Powergrid and SSEN Distribution (CC BY 4.0).
 
 Bundled in `data/` (rebuilt by `scripts/build_static.py`):
 
 - `stations.json`: [Power Station Dictionary](https://github.com/OSUKED/Power-Station-Dictionary), MIT Licence, © 2016 Open Power System Data.
 - `repd-sites.json`: Renewable Energy Planning Database, Q2 2021. Contains public sector information licensed under the Open Government Licence v3.0.
-- `solar.json`: solar farms from the same planning database and release.
+- `solar.json`: solar farms from the same planning database and release, used until the newest list has been downloaded.
 - `ireland.json`: positions from the Global Power Plant Database, World Resources Institute, CC BY 4.0, matched and adapted; the rest placed by hand. Unit names from SEMO. Rebuilt by `scripts/build_ireland.py`.
 - `towns.json`, `land.json`, `sea.json`: Natural Earth, public domain. The bands near the coast in `sea.json` are decoration, not depth.
 - `manual.json`, and the cable positions in `src/interconnectors.mjs`: placed by hand and approximate.

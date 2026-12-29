@@ -1,5 +1,7 @@
 import { stacked, lines, bars, sideways, heat, token, esc, clock, dayName } from '/charts.js';
 import { icon } from '/icons.js';
+import { setupAlerts } from '/alerts.js';
+const renderAlerts = setupAlerts();
 import { carbon, gradient } from '/ramp.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +40,7 @@ const readMix = (sources, head) => (r) => { const t = r.slice(1, 1 + sources.len
 
 function top(d) {
   const n = d.now;
+  renderAlerts(n.alerts);
   $('sample').hidden = !n.sample;
   if (n.national) {
     const all = Object.entries({ ...n.national.mix, imports: Math.max(0, n.national.netImports) }).sort((a, b) => b[1] - a[1]), t = all.reduce((s, x) => s + x[1], 0), [f, v] = all[0];

@@ -35,8 +35,16 @@ details table, details p { margin-top: 8px; font-size: 14px; }
 #feeds small { display: block; color: var(--quiet); font-size: 13px; }
 .bad { color: #ff8b80; font-weight: 600; }
 #layers, #carbon-key, #replay, #replay-open, #station { z-index: 2; }
-#area h2 { display: flex; gap: 8px; align-items: baseline; }
-#area h2 button { margin-left: auto; padding: 1px 8px; font-size: 13px; }
+body:not(.wall) #pop { top: 66px; left: calc(372px + (100vw - 372px) / 2); }
+#alerts ul { margin: 0; padding: 0; }
+#alerts li.quiet { list-style: none; }
+#alerts-note:empty { display: none; }
+#alerts details { margin: 0; padding: 0; border: 0; }
+#alerts details ul { margin-top: 8px; }
+.wall #pop { top: 5vh; width: min(60vw, 900px); font-size: 1.5em; }
+.wall #pop p { font-size: 0.85em; }
+#area h2, #alerts h2 { display: flex; gap: 8px; align-items: baseline; }
+#area h2 button, #alerts h2 button { margin-left: auto; padding: 1px 8px; font-size: 13px; }
 #area form div { display: flex; gap: 8px; margin: 4px 0 6px; }
 #area-input { flex: 1; min-width: 0; text-transform: uppercase; }
 #area-input::placeholder { color: #7f93a5; }
@@ -115,7 +123,8 @@ details table, details p { margin-top: 8px; font-size: 14px; }
   #panel { inset: 56% 0 0 0; width: auto; border-right: 0; border-top: 1px solid var(--rule); }
   #layers { left: 10px; right: 54px; top: 10px; padding: 7px 11px; gap: 3px 12px; font-size: 14px; }
   #carbon-key { left: 10px; top: 96px; width: 200px; }
-  #replay-open { left: 50%; bottom: calc(44vh + 14px); padding: 7px 14px; }
+  #replay-open { left: 50%; bottom: calc(44vh + 62px); padding: 7px 14px; }
+  body:not(.wall) #pop { top: 12px; left: 50%; }
   #replay { left: 0; right: 0; bottom: 44vh; width: auto; transform: none; border-radius: 0; border-width: 1px 0; padding: 9px 12px; }
   #station { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 72vh; border-radius: 10px 10px 0 0; z-index: 4; }
   #wall::before { inset: 50vh 0 0 0; width: auto; background: linear-gradient(0deg, var(--sea) 70%, transparent); }

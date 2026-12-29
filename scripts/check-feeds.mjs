@@ -1,6 +1,7 @@
 // Ask every live feed once and say what came back: npm run check
 import { Store, FEEDS } from '../src/store.mjs';
 import { downloadRegions } from '../src/regions.mjs';
+import { downloadFarms } from '../src/farms.mjs';
 const store = new Store({ log: { warn() {}, info() {} } });
 console.log('Asking every feed. Energy-Charts allows two requests a minute, so this takes about two and a half minutes.\n');
 await Promise.all(Object.keys(FEEDS).map((f) => store.poll(f)));
@@ -16,8 +17,9 @@ if (s.stations && s.national) {
 // The parts that are fetched on demand: region borders, one past day, one postcode area.
 let bad = 0;
 const say = (ok, label, text) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label.padEnd(20)}${text}`); };
-console.log('\nNow the region borders, one past day and one postcode area.\n');
+console.log('\nNow the region borders, the solar farm list, one past day and one postcode area.\n');
 try { const r = await downloadRegions(); say(r.features.length === 14, 'Region borders', `${r.features.length} of 14`); } catch (err) { say(false, 'Region borders', err.message); }
+try { const f = await downloadFarms(); say(true, 'Solar farm list', `${f.farms.length} farms, ${f.release}`); } catch (err) { say(false, 'Solar farm list', err.message); }
 const date = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10), job = store.replay.open(date);
 while (!job.data && !job.error) await new Promise((r) => setTimeout(r, 500));
 if (job.error) say(false, 'Past day', job.error);

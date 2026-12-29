@@ -2,6 +2,7 @@ import * as maplibregl from '/vendor/maplibre-gl.mjs';
 import { icon, addIcons } from '/icons.js';
 import { carbon, gradient } from '/ramp.js';
 import { CORNERS, skyImage, solarFarms } from '/sky.js';
+import { setupAlerts } from '/alerts.js';
 import { setupReplay } from '/replay.js';
 import { setupStation, setupArea } from '/places.js';
 
@@ -357,8 +358,8 @@ function render() {
   }
   redraw = true;
 }
-function renderStatus({ feeds, grid: g, regions: r }) {
-  const all = [...feeds, { label: 'Transmission lines', source: 'OpenStreetMap', status: g.status, error: g.error }, { label: 'Region borders', source: 'NESO', status: r.status, error: r.error }];
+function renderStatus({ feeds, grid: g, regions: r, farms: f }) {
+  const all = [...feeds, { label: 'Transmission lines', source: 'OpenStreetMap', status: g.status, error: g.error }, { label: 'Region borders', source: 'NESO', status: r.status, error: r.error }, { label: `Solar farm list, ${f.release}`, source: 'gov.uk', status: f.status, error: f.error }];
   const bad = all.filter((f) => ['late', 'down'].includes(f.status)).length;
   $('health').textContent = bad ? `${bad} not updating` : all.some((f) => f.status === 'starting') ? 'starting up' : 'all working';
   const age = (s) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
@@ -367,6 +368,7 @@ function renderStatus({ feeds, grid: g, regions: r }) {
 }
 /* ---------- replay, station pages, your area ---------- */
 let regions = null, home = null;
+const renderAlerts = setupAlerts();
 const replay = setupReplay({
   cables: new Proxy({}, { get: (_, code) => liveSnap?.interconnectors?.find((c) => c.code === code) ?? { name: code, country: '', at: [0, 0], far: [0, 0] } }),
   show: (s) => { snap = s; render(); },
@@ -394,6 +396,7 @@ async function refresh() {
     grid ??= await getJson('/api/grid').catch(() => null);
     const [s, status] = await Promise.all([getJson('/api/snapshot'), getJson('/api/status')]);
     liveSnap = s;
+    renderAlerts(s.alerts);
     renderStatus(status);
     if (!replay.active) { snap = s; render(); }
     if (!regions) { regions = await getJson('/api/regions').catch(() => null); if (regions) map.getSource('regions').setData(regions); }
@@ -407,8 +410,9 @@ async function refresh() {
 map.on('styleimagemissing', () => {}); // badges arrive a moment after the map does
 map.on('load', async () => {
   resize();
-  const [towns, solar] = await Promise.all([getJson('/data/towns.json'), getJson('/data/solar.json')]);
-  farms = solar;
+  const [towns, solar] = await Promise.all([getJson('/data/towns.json'), getJson('/api/farms')]);
+  farms = solar.farms;
+  $('farms-note').textContent = `There are ${farms.length} on the map, from the ${solar.release} list.`;
   const LABEL = ['London', 'Birmingham', 'Manchester', 'Glasgow', 'Cardiff', 'Bristol', 'Newcastle', 'Aberdeen', 'Inverness', 'Plymouth', 'Norwich'];
   for (const t of towns.filter((x) => LABEL.includes(x.name))) {
     const el = document.createElement('div');

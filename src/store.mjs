@@ -10,6 +10,8 @@ import { prepare, powerFlow, nearest } from './flow.mjs';
 import { downloadGrid } from './grid.mjs';
 import { downloadRegions } from './regions.mjs';
 import { Replay } from './replay.mjs';
+import { downloadFarms } from './farms.mjs';
+import { Alerts } from './alerts.mjs';
 import { stationWeek } from './station.mjs';
 import { History } from './history.mjs';
 import { dashboard, yearSummary } from './dash.mjs';
@@ -17,6 +19,7 @@ import { dashboard, yearSummary } from './dash.mjs';
 const MIN = 60_000;
 const read = (f) => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url)));
 const towns = read('towns.json'), irish = read('ireland.json');
+const BUNDLED = { release: 'June 2021', farms: read('solar.json') };
 
 // every: how often to ask. stale: how old the newest reading may get before
 // /api/status calls the feed late, allowing for each source's usual delay.
@@ -49,12 +52,17 @@ export const FEEDS = {
   ireland: { label: 'Ireland: demand, wind and carbon', source: 'EirGrid', every: 10 * MIN, stale: 90 * MIN, kind: 'measured' },
   irishUnits: { label: 'Ireland: power station schedules', source: 'SEMO', every: 10 * MIN, stale: 60 * MIN, kind: 'scheduled' },
   irishPrice: { label: 'Ireland: balancing price', source: 'SEMO', every: 15 * MIN, stale: 180 * MIN, kind: 'measured' },
+  gusts: { label: 'Wind gusts, next three days', source: 'Open-Meteo', every: 60 * MIN, stale: 180 * MIN, kind: 'forecast' },
+  weatherWarnings: { label: 'Weather warnings', source: 'Met Office', every: 15 * MIN, stale: 60 * MIN, kind: 'forecast' },
+  allTime: { label: 'Records since 2009', source: 'NESO', every: 24 * 60 * MIN, stale: 72 * 60 * MIN, kind: 'measured' },
   cutsUkpn: { label: 'Power cuts: London, South East, East', source: 'UK Power Networks', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
 };
 
 export class Store {
-  constructor({ gridFile, historyFile, regionsFile, replayDir, feeds = sources, log = console } = {}) {
-    Object.assign(this, { gridFile, regionsFile, fetchers: feeds, log });
+  constructor({ gridFile, historyFile, regionsFile, replayDir, farmsFile, alerts, feeds = sources, log = console } = {}) {
+    Object.assign(this, { gridFile, regionsFile, farmsFile, fetchers: feeds, log });
+    this.alerts = new Alerts({ log, ...alerts });
+    this.farms = BUNDLED;
     this.weeks = new Map(); this.areas = new Map();
     this.data = {};
     this.state = Object.fromEntries(Object.keys(FEEDS).map((k) => [k, { ok: null, error: null, tried: null }]));
@@ -94,7 +102,14 @@ export class Store {
     this.first = Object.fromEntries(Object.entries(FEEDS).map(([k, f]) => [k, loop(k, f.every)]));
     this.ready = Promise.all(Object.values(this.first));
     this.startHistory();
-    await Promise.all([this.loadGrid(), this.loadRegions()]);
+    this.ready.then(() => this.watch());
+    await Promise.all([this.loadGrid(), this.loadRegions(), this.loadFarms()]);
+  }
+
+  async watch() {
+    if (this.stopped) return;
+    if (await this.alerts.check(this)) this.cache = null;
+    if (!this.stopped) this.timers.push(setTimeout(() => this.watch(), MIN));
   }
 
   async startHistory() {
@@ -148,6 +163,27 @@ export class Store {
       this.log.warn(`[regions] ${err.message}; retrying in 30 minutes`);
       if (!this.stopped) this.timers.push(setTimeout(() => this.loadRegions(), 30 * MIN));
     }
+  }
+
+  /** Use the newest list of solar farms, and look for a newer one each week. */
+  async loadFarms() {
+    if (!this.farmsFile) return;
+    try {
+      if (existsSync(this.farmsFile)) { const f = JSON.parse(readFileSync(this.farmsFile)); if (f.farms?.length) this.farms = f; }
+    } catch (err) { this.log.warn(`[farms] ${err.message}`); }
+    let wait = 7 * 24 * 60 * MIN;
+    try {
+      const f = await downloadFarms({ have: this.farms.url });
+      this.farmsError = null;
+      if (f) {
+        this.farms = f;
+        await mkdir(dirname(this.farmsFile), { recursive: true });
+        await writeFile(`${this.farmsFile}.tmp`, JSON.stringify(f));
+        await rename(`${this.farmsFile}.tmp`, this.farmsFile);
+        this.log.info(`[farms] ${f.farms.length} solar farms, ${f.release} list`);
+      }
+    } catch (err) { this.farmsError = err.message; wait = 6 * 60 * MIN; this.log.warn(`[farms] ${err.message}; using the ${this.farms.release} list`); }
+    if (!this.stopped) this.timers.push(setTimeout(() => this.loadFarms(), wait));
   }
 
   /** Irish stations now, from SEMO's schedule. */
@@ -217,6 +253,7 @@ export class Store {
     if (d.ireland) value.ireland = { ...d.ireland, at: when(d.ireland), eurPerMWh: d.irishPrice?.eurPerMWh ?? null };
     value.irishStations = this.irishStations(now);
     if (d.solar) value.solar = { at: when(d.solar), mw: d.solar.mw, capacity: d.solar.capacity };
+    value.alerts = this.alerts.view();
     if (d.warnings) value.warnings = d.warnings.active;
     if (d.weather) value.weather = { at: when(d.weather), points: d.weather.points };
     const cuts = [d.cutsNationalGrid, d.cutsUkpn, d.cutsNorthern, d.cutsSsen].filter(Boolean);
@@ -258,6 +295,6 @@ export class Store {
         : at === null ? 'down' : age > f.stale ? 'late' : 'ok';
       return { name, label: f.label, source: f.source, kind: f.kind, status, newest: at && new Date(at).toISOString(), ageSeconds: age === null ? null : Math.round(age / 1000), error: this.state[name].error };
     });
-    return { feeds, grid: this.grid ? { status: 'ok', built: this.grid.built, lines: this.grid.edges.length } : { status: this.gridError ? 'down' : 'starting', error: this.gridError }, regions: { status: this.regions ? 'ok' : this.regionsError ? 'down' : 'starting', error: this.regionsError ?? null } };
+    return { feeds, grid: this.grid ? { status: 'ok', built: this.grid.built, lines: this.grid.edges.length } : { status: this.gridError ? 'down' : 'starting', error: this.gridError }, regions: { status: this.regions ? 'ok' : this.regionsError ? 'down' : 'starting', error: this.regionsError ?? null }, farms: { status: this.farmsError ? 'late' : 'ok', error: this.farmsError ?? null, release: this.farms.release, count: this.farms.farms.length } };
   }
 }

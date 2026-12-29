@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Store } from './store.mjs';
 import { metrics } from './metrics.mjs';
 import { refuse } from './replay.mjs';
+import { alertSettings } from './alerts.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -32,6 +33,8 @@ export function createApp(store) {
       if (path === '/api/status') return json(200, store.status());
       if (path === '/api/grid') return store.grid ? json(200, store.grid) : json(503, { error: store.gridError ?? 'The grid is still downloading' });
       if (path === '/api/regions') return store.regions ? json(200, store.regions) : json(503, { error: store.regionsError ?? 'The region borders are still downloading' });
+      if (path === '/api/farms') return json(200, { release: store.farms.release, farms: store.farms.farms });
+      if (path === '/api/alerts') return json(200, store.alerts.view());
       if (path.startsWith('/api/replay/')) {
         const date = path.slice(12), no = refuse(date);
         if (no) return json(400, { error: no });
@@ -74,7 +77,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const regionsFile = process.env.REGIONS_FILE ?? join(ROOT, 'cache/regions.json');
   const replayDir = demo ? undefined : process.env.REPLAY_DIR ?? join(ROOT, 'cache/replay');
   const historyFile = demo ? undefined : process.env.HISTORY_FILE ?? join(ROOT, 'cache/history.json');
-  const store = new Store({ gridFile, historyFile, regionsFile, replayDir, feeds: demo ? await import('./demo.mjs') : undefined });
+  const farmsFile = demo ? undefined : process.env.FARMS_FILE ?? join(ROOT, 'cache/farms.json');
+  // Sample alerts must never reach a real phone.
+  const alerts = demo ? {} : { file: process.env.ALERTS_FILE ?? join(ROOT, 'cache/alerts.json'), ...alertSettings(process.env) };
+  const feeds = demo ? await import('./demo.mjs') : undefined;
+  const store = new Store({ gridFile, historyFile, regionsFile, replayDir, farmsFile, alerts, feeds });
+  if (demo) store.alerts.list = feeds.pastAlerts(Date.now());
   store.sample = demo;
   const app = createApp(store).listen(port, () => console.log(`gb-grid-live on http://localhost:${port}${demo ? ' (SAMPLE DATA)' : ''}`));
   store.start();

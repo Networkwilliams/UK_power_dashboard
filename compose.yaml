@@ -3,6 +3,7 @@ services:
     build: .
     restart: unless-stopped
     ports: ["8050:8050"]
+    env_file: [{ path: .env, required: false }]
     volumes: ["grid-cache:/app/cache"]
 volumes:
   grid-cache:

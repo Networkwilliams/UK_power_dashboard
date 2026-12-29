@@ -13,15 +13,27 @@ const sum = (a) => a.reduce((s, x) => s + x, 0);
 const mean = (rows) => rows[0].map((_, i) => Math.round(sum(rows.map((r) => r[i])) / rows.length));
 const groupBy = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 
+const more = (a, b) => a > b, less = (a, b) => a < b;
+const at = (name) => SOURCES.indexOf(name);
+const clean = (r) => { const m = bySource(r), t = sum(m); return t > 10_000 ? ((m[at('wind')] + m[at('solar')] + m[at('hydro')] + m[at('nuclear')] + m[at('biomass')]) / t) * 100 : null; };
+/** The records the dashboard lists and the alerts watch. f reads one NESO row. */
+export const RECORDS = [
+  { name: 'Most wind', unit: 'GW', f: (r) => bySource(r)[at('wind')] / 1000, better: more },
+  { name: 'Most solar', unit: 'GW', f: (r) => bySource(r)[at('solar')] / 1000, better: more },
+  { name: 'Least gas', unit: 'GW', f: (r) => (sum(bySource(r)) > 10_000 ? r[col.GAS] / 1000 : null), better: less },
+  { name: 'Highest low-carbon share', unit: '%', f: clean, better: more },
+  { name: 'Cleanest half hour', unit: 'g/kWh', f: (r) => r[col.CARBON_INTENSITY] || null, better: less },
+  { name: 'Most power supplied', unit: 'GW', f: (r) => sum(bySource(r)) / 1000, better: more },
+];
+
 /** Heavy, slow-changing part: call only when mixYear changes. */
 export function yearSummary({ rows }) {
   const days = [...groupBy(rows, (r) => new Date(r[0]).toISOString().slice(0, 10))];
   const months = [...groupBy(rows, (r) => new Date(r[0]).toISOString().slice(0, 7))];
   const total = SOURCES.map((_, i) => sum(rows.map((r) => bySource(r)[i])));
   const all = sum(total) || 1;
-  const best = (f, better = (a, b) => a > b) => rows.reduce((m, r) => { const v = f(r); return v !== null && (m === null || better(v, m.value)) ? { value: v, at: r[0] } : m; }, null);
+  const best = ({ f, better }) => rows.reduce((m, r) => { const v = f(r); return v !== null && (m === null || better(v, m.value)) ? { value: v, at: r[0] } : m; }, null);
   const i = Object.fromEntries(SOURCES.map((s, k) => [s, k]));
-  const clean = (r) => { const m = bySource(r), t = sum(m); return t > 10_000 ? ((m[i.wind] + m[i.solar] + m[i.hydro] + m[i.nuclear] + m[i.biomass]) / t) * 100 : null; };
   return {
     sources: SOURCES,
     days: days.map(([d, r]) => [d, ...mean(r.map(bySource))]),
@@ -30,14 +42,7 @@ export function yearSummary({ rows }) {
     lowCarbon: sum(['wind', 'solar', 'hydro', 'nuclear', 'biomass'].map((s) => total[i[s]])) / all,
     // One row per day, 48 half hours each; null where NESO has a gap.
     carbon: days.map(([d, r]) => { const line = Array(48).fill(null); for (const x of r) line[Math.round((x[0] % DAY) / 1_800_000)] = x[col.CARBON_INTENSITY] ?? null; return [d, line]; }),
-    records: [
-      { name: 'Most wind', unit: 'GW', ...best((r) => bySource(r)[i.wind] / 1000) },
-      { name: 'Most solar', unit: 'GW', ...best((r) => bySource(r)[i.solar] / 1000) },
-      { name: 'Least gas', unit: 'GW', ...best((r) => (sum(bySource(r)) > 10_000 ? r[col.GAS] / 1000 : null), (a, b) => a < b) },
-      { name: 'Highest low-carbon share', unit: '%', ...best(clean) },
-      { name: 'Cleanest half hour', unit: 'g/kWh', ...best((r) => r[col.CARBON_INTENSITY] || null, (a, b) => a < b) },
-      { name: 'Most power supplied', unit: 'GW', ...best((r) => sum(bySource(r)) / 1000) },
-    ],
+    records: RECORDS.map((r) => ({ name: r.name, unit: r.unit, ...best(r) })),
   };
 }
 

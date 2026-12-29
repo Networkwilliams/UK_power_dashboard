@@ -271,3 +271,111 @@ test('station pages, area lookup and their routes', async (t) => {
   await store.replay.queue;
   assert.ok(store.snapshot().irishStations.length > 150);
 });
+
+/* ---------- alerts and the solar farm list ---------- */
+const H = 3_600_000, NOW = T('2026-12-29T12:00:00Z'), hush = { warn() {}, info() {} };
+const gustsFrom = (rows) => ({ at: NOW, times: rows.map((_, i) => NOW + i * H), places: ['Stornoway', 'Oban', 'Glasgow', 'Leeds'].map((name, k) => ({ name, gusts: rows.map((r) => r[k]) })) });
+const fakeStore = (data, extra = {}) => ({ data, history: { complete: false }, ...extra });
+
+test('a storm is announced once, again when it worsens, and again when it arrives', async () => {
+  const { Alerts, findStorms } = await import('../src/alerts.mjs');
+  const calm = [20, 20, 20, 20], gale = [60, 58, 56, 30], severe = [82, 75, 71, 40];
+  assert.equal(findStorms(gustsFrom([calm, [90, 40, 40, 40], calm]), NOW).length, 0, 'one windy place is not a storm');
+  const a = new Alerts({ log: hush }), titles = () => a.list.map((x) => x.title);
+  const data = { gusts: gustsFrom([calm, calm, calm, gale, gale, calm, gale, calm]) };
+  await a.check(fakeStore(data), NOW);
+  assert.deepEqual(titles(), ['Storm on the way']);
+  assert.match(a.list[0].text, /60 mph, strongest near Stornoway.*15:00 on Tuesday to 19:00 on Tuesday/);
+  const issued = a.list[0].issued;
+  await a.check(fakeStore(data), NOW + 60_000);
+  assert.equal(a.list[0].issued, issued, 'the same forecast is not news');
+  data.gusts = gustsFrom([calm, calm, calm, gale, severe, calm, gale, calm]);
+  await a.check(fakeStore(data), NOW + 2 * 60_000);
+  assert.deepEqual([titles(), a.list[0].level], [['The storm forecast has worsened'], 'serious']);
+  await a.check(fakeStore(data), NOW + 3.5 * H);
+  assert.deepEqual(titles(), ['The storm has arrived']);
+  await a.check(fakeStore(data), NOW + 4.5 * H);
+  assert.equal(a.list.length, 1);
+});
+
+test('records start quietly, then report what they beat, and climb without repeating', async () => {
+  const { Alerts } = await import('../src/alerts.mjs');
+  const { yearSummary } = await import('../src/dash.mjs');
+  const row = (t, wind) => [t, 5000, 0, 4000, wind, 0, 400, 2000, 2000, 300, 0, 100, 90];
+  const old = [row(NOW - 40 * 24 * H, 18000), row(NOW - 30 * 24 * H, 9000)];
+  const day = [row(NOW - 3 * H, 12000)];
+  const sent = [];
+  const store = fakeStore({ mixDay: { rows: day }, allTime: { records: { 'Most wind': { value: 20, at: NOW - 900 * 24 * H } } } }, { year: yearSummary({ rows: old }) });
+  const a = new Alerts({ log: hush, send: async (x) => sent.push(x.title) }), wind = () => a.list.filter((x) => /^Wind/.test(x.title));
+  await a.check(store, NOW);
+  assert.equal(a.list.length, 0, 'nothing on the first look');
+  day.push(row(NOW - 2 * H, 19000));
+  await a.check(store, NOW);
+  assert.equal(wind()[0].title, 'Wind record: 19.00 GW');
+  assert.match(wind()[0].text, /in the past year.*It beat 18\.00 GW on 19 November 2026/);
+  day.push(row(NOW - H, 19500));
+  await a.check(store, NOW);
+  assert.deepEqual([wind().length, wind()[0].title], [1, 'Wind record: 19.50 GW']);
+  assert.match(wind()[0].text, /beat 18\.00 GW/, 'still names the record that stood before');
+  assert.equal(sent.filter((x) => /^Wind/.test(x)).length, 1);
+  day.push(row(NOW, 21000));
+  await a.check(store, NOW);
+  assert.match(wind()[0].text, /since this data began in 2009.*beat 20\.00 GW/);
+  assert.equal(sent.filter((x) => /^Wind/.test(x)).length, 2, 'an all-time record is fresh news');
+});
+
+test('frequency swings, notices and nearby power cuts are raised once each', async () => {
+  const { Alerts } = await import('../src/alerts.mjs');
+  const store = fakeStore({
+    frequency: { series: [[NOW - 60_000, 49.99], [NOW - 45_000, 49.66]] },
+    warnings: { active: [{ type: 'ELECTRICITY MARGIN NOTICE', issued: '2026-12-29T10:00:00Z', from: '2026-12-29T16:00:00Z', to: '2026-12-29T19:00:00Z' }] },
+    cutsNationalGrid: { cuts: [{ id: 'A', source: 'National Grid', lat: 51.47, lon: -2.59, customers: 1200 }, { id: 'B', source: 'National Grid', lat: 52.5, lon: -2.59, customers: 5 }, { id: 'C', source: 'National Grid', lat: 51.45, lon: -2.59, customers: 5, planned: true }] },
+  }, { area: async () => ({ lat: 51.45, lon: -2.59 }) });
+  const a = new Alerts({ log: hush, area: 'BS1' });
+  await a.check(store, NOW); await a.check(store, NOW + 60_000);
+  assert.deepEqual(a.list.map((x) => x.kind).sort(), ['cut', 'frequency', 'notice']);
+  assert.match(a.list.find((x) => x.kind === 'cut').text, /1,200 customers/);
+  assert.match(a.list.find((x) => x.kind === 'frequency').title, /fell to 49\.66 Hz/);
+});
+
+test('phone messages retry, respect the chosen kinds and never leak the address', async () => {
+  const { Alerts, ntfy, alertSettings } = await import('../src/alerts.mjs');
+  const calls = [];
+  const send = ntfy('https://ntfy.sh/my-topic', { fetchImpl: async (url, o) => { calls.push([url, JSON.parse(o.body)]); return { ok: calls.length > 1, status: 503 }; } });
+  const a = new Alerts({ log: hush, send, push: ['frequency'] });
+  a.raise({ id: 'r', kind: 'record', title: 'R', text: '' }, NOW);
+  a.raise({ id: 'f', kind: 'frequency', level: 'serious', title: 'F', text: 'x' }, NOW);
+  const store = fakeStore({});
+  await a.check(store, NOW); await a.check(store, NOW + 60_000); await a.check(store, NOW + 120_000);
+  assert.equal(calls.length, 2, 'failed once, then sent once');
+  assert.deepEqual(calls[1], ['https://ntfy.sh/', { topic: 'my-topic', title: 'F', message: 'x', tags: ['zap'], priority: 4 }]);
+  assert.ok(!JSON.stringify(a.view()).includes('my-topic') && a.view().phone);
+  assert.throws(() => ntfy('https://ntfy.sh/'));
+  assert.equal(alertSettings({ ALERT_AREA: 'bs32 8aa' }, hush).area, 'BS32');
+  assert.deepEqual(alertSettings({ ALERTS: 'storm, nonsense' }, hush).push, ['storm']);
+});
+
+test('Met Office warnings are read, with one entry for a warning in several regions', () => {
+  const item = (area, id) => `<item><title>Amber warning of wind affecting ${area}</title><description>Amber warning of wind affecting ${area}: Here, There valid from 2100 Thu 31 Dec to 0900 Fri 01 Jan</description><guid isPermaLink="false">https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date=2026-12-31&amp;id=${id}&amp;referrer=rss&amp;region=West Midlands</guid></item>`;
+  const [w, ...rest] = sources.readWeatherWarnings(`<rss><channel>${item('Grampian', 'abc-1')}${item('Orkney &amp; Shetland', 'abc-1')}</channel></rss>`, NOW);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([w.id, w.colour, w.type, w.areas], ['abc-1', 'Amber', 'wind', ['Grampian', 'Orkney & Shetland']]);
+  assert.deepEqual([w.from, w.to], [T('2026-12-31T21:00:00Z'), T('2027-01-01T09:00:00Z')], 'the year rolls over');
+  assert.deepEqual(sources.readWeatherWarnings('<rss><channel></channel></rss>', NOW), []);
+  assert.throws(() => sources.readWeatherWarnings('<html>sorry</html>', NOW));
+});
+
+test('the solar farm list is read from the planning database', async () => {
+  const { toFarms, downloadFarms } = await import('../src/farms.mjs');
+  const csv = '\ufeffSite Name,Technology Type,Installed Capacity (MWelec),Development Status (short),Country,X-coordinate,Y-coordinate\r\n'
+    + '"Big ""Sun"" Farm,\nphase 2",Solar Photovoltaics,49.9,Operational,England,361441,\t182991\r\nTiny,Solar Photovoltaics,1,Operational,England,361441,182991\r\n'
+    + 'Planned,Solar Photovoltaics,50,Awaiting Construction,England,361441,182991\r\nBlowy,Wind Onshore,50,Operational,England,361441,182991\r\nNo place,Solar Photovoltaics,50,Operational,England,,\r\n';
+  assert.deepEqual(toFarms(csv), [['Big "Sun" Farm, phase 2', -2.557, 51.544, 49.9]]);
+  const page = { details: { attachments: [{ title: 'Renewable Energy Planning Database (REPD): October 2026 (CSV)', url: 'https://x/a.csv', content_type: 'text/csv' }] } };
+  const get = async (url) => (url.endsWith('.csv') ? new TextEncoder().encode(csv).buffer : page);
+  const f = await downloadFarms({ get, least: 1 });
+  assert.deepEqual([f.release, f.farms.length], ['October 2026', 1]);
+  assert.equal(await downloadFarms({ get, have: 'https://x/a.csv' }), null);
+  await assert.rejects(downloadFarms({ get }), /only 1/, 'a broken file never replaces a good list');
+});
+

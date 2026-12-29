@@ -12,7 +12,7 @@ A self-hosted live map of Britain's electricity grid: what each power station is
 
 ## Run it
 
-Needs Node 22 or newer. No API keys or accounts.
+Needs Node 22.9 or newer. No API keys or accounts.
 
 ```bash
 npm ci
@@ -38,13 +38,39 @@ The first start also downloads the transmission lines from OpenStreetMap, which 
 - **Your area.** Type a postcode, or just its first half, for the region's carbon intensity and mix, the nearest stations and any power cuts nearby. Only the first half ever leaves your browser.
 - **Station pages.** Click a station for its last 24 hours against its plan, and how often it was turned down in the past week.
 - **Carbon.** Shades each region from clean to dirty.
-- **Day and night.** Moves the shadow across the map. Solar farms of 5 MW and up brighten with the sun.
+- **Day and night.** Moves the shadow across the map. Solar farms of 5 MW and up brighten with the sun. The list updates itself when the government publishes a new one each quarter.
 - **Irish power stations**, with their running schedule for the next few hours.
+- **Alerts** for storms, records and faults. See below.
 - **Wall display** at `/wall`. A slow tour of the map with large readings. The arrow keys change the view, and Esc leaves.
+
+## Alerts
+
+The server checks every minute and lists alerts on the map. New ones pop up on every page.
+
+| Alert | When |
+| --- | --- |
+| Storm | Gusts over 55 mph are forecast in at least 3 of 24 towns at once in the next 48 hours. You hear again if the forecast worsens and when it arrives |
+| Met Office warning | A wind or snow warning of any colour, or an amber or red warning of any kind |
+| Record | Wind, solar, gas, low-carbon share, carbon intensity, supply or price beats the past year. Wind, solar, gas and carbon intensity are also checked against all data since 2009 |
+| Frequency | It moves more than 0.3 Hz from 50 Hz |
+| Control room notice | NESO issues one |
+| Power cut | An unplanned cut is reported within 5 km of `ALERT_AREA` |
+
+Records use NESO's figures, which arrive about two hours late. Price records start once a year of prices has been collected.
+
+**On your computer:** press "Notify me here" on the map. It works while the page is open, and only at `localhost` or over HTTPS, because browsers require that.
+
+**On your phone:** this uses [ntfy](https://ntfy.sh), a free app that needs no account.
+
+1. Install ntfy and subscribe to a topic with a long name nobody would guess. Anyone who knows the name can read your alerts.
+2. Copy `.env.example` to `.env` and put the same name in `NTFY_URL`.
+3. Run `npm run test-alert`, then restart the server.
+
+Past-year records arrive without a sound. `ALERTS` picks which kinds reach the phone. These alerts are for interest: do not rely on them for safety.
 
 ## Settings
 
-Environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `HISTORY_FILE` (`cache/history.json`), `REGIONS_FILE` (`cache/regions.json`), `REPLAY_DIR` (`cache/replay`), `OVERPASS_URL` (to use another OpenStreetMap query server).
+Put these in a `.env` file, or set them as environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `HISTORY_FILE` (`cache/history.json`), `REGIONS_FILE` (`cache/regions.json`), `REPLAY_DIR` (`cache/replay`), `FARMS_FILE` (`cache/farms.json`), `ALERTS_FILE` (`cache/alerts.json`), `NTFY_URL`, `NTFY_TOKEN`, `ALERTS`, `ALERT_AREA`, `PUBLIC_URL`, `OVERPASS_URL` (to use another OpenStreetMap query server).
 
 ## How it works
 
@@ -57,6 +83,8 @@ Elexon, NESO, Sheffield Solar, …  →  sources.mjs   one function per feed
                                      history.mjs   saves a year of prices to disk
                                      replay.mjs    rebuilds a past day, half hour by half hour
                                      station.mjs   one station's past week
+                                     alerts.mjs    spots storms, records and faults
+                                     farms.mjs     the newest list of solar farms
                                      regions.mjs   region borders for the carbon shading
                                      dash.mjs      shapes it all for the dashboard
                                   →  /api/snapshot →  the map, once a minute
@@ -69,7 +97,7 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 
 **Irish stations.** These are the market's schedule, not a meter. Their positions are approximate: some come from an open database, and others were placed by hand.
 
-**Solar farms.** Nobody publishes output for each one. National solar output is shared out by each farm's size and the height of the sun there, so local cloud is ignored. The list dates from 2021.
+**Solar farms.** Nobody publishes output for each one. National solar output is shared out by each farm's size and the height of the sun there, so local cloud is ignored. The server downloads the newest quarterly list and keeps it in `cache/farms.json`. Until that works, it uses a bundled list from June 2021.
 
 **Power on the lines.** Nobody publishes this live. Stations and imports put power in at the nearest substation, demand takes it out in proportion to town populations, and a DC power flow (`Bθ = P`, with `b = (kV ÷ 400)² ÷ km`) spreads it over the network. Colours use proportional sharing: whatever mix reaches a substation leaves on every line. Offshore wind farms are joined to their nearest substation by a straight line, which is not the real cable route. The model has no line limits, outages or local generation, so treat it as an illustration.
 
@@ -104,7 +132,10 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 | Past days | Elexon `PN`, `BOALF`, `FUELHH`; Carbon Intensity API; Open-Meteo | When opened | Mixed |
 | Region borders | NESO distribution licence areas | Once | Mapped |
 | Postcode areas | postcodes.io | When searched | Reference |
-| Solar farms | REPD | Bundled | Mapped |
+| Solar farms | REPD, from gov.uk | Weekly | Mapped |
+| Wind gusts, next three days | Open-Meteo | Hourly | Forecast |
+| Weather warnings | Met Office | 15 min | Forecast |
+| Records since 2009 | NESO | Daily | Measured |
 | Irish station positions | Global Power Plant Database, by hand | Bundled | Approximate |
 | Station positions | Power Station Dictionary, REPD, `data/manual.json` | Bundled | Mapped |
 
@@ -120,6 +151,8 @@ Check each source's terms before you publish a public site. In particular, Open-
 - `GET /api/replay/2026-12-28`: a past day; answers 202 with its progress while it downloads
 - `GET /api/station/ID`: a station's past week
 - `GET /api/area/BS1`: a postcode area
+- `GET /api/farms`: solar farms
+- `GET /api/alerts`: recent alerts and any storm in the forecast
 - `GET /metrics`: Prometheus format, for Grafana
 - `GET /healthz`
 

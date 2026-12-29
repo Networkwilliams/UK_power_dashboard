@@ -249,6 +249,16 @@ export async function mixYear(now = Date.now(), get = getJson) {
   return { at: rows.at(-1)[0], rows };
 }
 /** The same for the last day, asked often. */
+/** The highest and lowest readings in NESO's whole series, which starts in 2009. */
+export async function allTime(now = Date.now(), get = getJson) {
+  const wind = '"WIND"+"WIND_EMB"', records = {};
+  for (const [name, what, order, scale] of [['Most wind', wind, 'DESC', 1000], ['Most solar', '"SOLAR"', 'DESC', 1000], ['Least gas', '"GAS"', 'ASC', 1000], ['Cleanest half hour', '"CARBON_INTENSITY"', 'ASC', 1]]) {
+    const { result } = await get(sql(`SELECT "DATETIME",${what} AS v FROM "f93d1835-75bc-43e5-84ad-12472b180a98" WHERE ${what} > 0 ORDER BY ${what} ${order} LIMIT 1`), { timeout: 60_000 });
+    const [r] = some(result.records, 'Records');
+    records[name] = { value: num(r.v) / scale, at: Date.parse(`${r.DATETIME}Z`) };
+  }
+  return { at: now, records };
+}
 export async function mixDay(now = Date.now(), get = getJson) {
   const rows = mixRows(await get(mixQuery(now - 27 * HOUR)));
   return { at: rows.at(-1)[0], rows };
@@ -455,4 +465,45 @@ export async function area(outcode, get = getJson) {
   const p = place.result, r = carbon.data?.[0];
   if (!p?.latitude || !r) throw new Error('No such postcode area in Great Britain');
   return { outcode, name: (p.admin_district?.[0] ?? outcode).replace(/, (City|County) of$/, ''), lat: p.latitude, lon: p.longitude, region: r.regionid, regionName: r.shortname };
+}
+
+/* ---------- storms ---------- */
+export const PLACES = [['Lerwick', 60.15, -1.14], ['Stornoway', 58.21, -6.39], ['Inverness', 57.48, -4.22], ['Aberdeen', 57.15, -2.09], ['Oban', 56.42, -5.47], ['Glasgow', 55.86, -4.25], ['Edinburgh', 55.95, -3.19], ['Newcastle', 54.97, -1.61], ['Carlisle', 54.89, -2.93], ['Leeds', 53.8, -1.55], ['Liverpool', 53.41, -2.98], ['Hull', 53.74, -0.33], ['Holyhead', 53.31, -4.63], ['Nottingham', 52.95, -1.15], ['Birmingham', 52.48, -1.9], ['Norwich', 52.63, 1.3], ['Aberystwyth', 52.42, -4.08], ['Cardiff', 51.48, -3.18], ['Bristol', 51.45, -2.59], ['London', 51.51, -0.13], ['Southampton', 50.9, -1.4], ['Plymouth', 50.37, -4.14], ['Penzance', 50.12, -5.54], ['Dover', 51.13, 1.31]];
+/** Open-Meteo: hourly gusts, in mph, for towns around Britain over the next three days. */
+export async function gusts(now = Date.now(), get = getJson) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${PLACES.map((p) => p[1])}&longitude=${PLACES.map((p) => p[2])}&hourly=wind_gusts_10m&wind_speed_unit=mph&forecast_days=3&timeformat=unixtime&timezone=GMT`;
+  const list = some([].concat(await get(url)), 'Gust forecast');
+  return { at: now, times: list[0].hourly.time.map((t) => t * 1000), places: list.map((p, i) => ({ name: PLACES[i][0], lat: PLACES[i][1], lon: PLACES[i][2], gusts: p.hourly.wind_gusts_10m })) };
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Met Office times such as "1000 Wed 03 Sep" carry no year, so take the nearest one. */
+export function metTime(text, now) {
+  const m = text?.match(/(\d\d)(\d\d)\s+\w+\s+(\d\d?)\s+(\w{3})/), month = m ? SHORT_MONTHS.indexOf(m[4]) + 1 : 0;
+  if (!month) return null;
+  const year = new Date(now).getUTCFullYear(), pad = (x) => String(x).padStart(2, '0');
+  return [year - 1, year, year + 1].map((y) => fromLondon(`${y}-${pad(month)}-${pad(m[3])}T${m[1]}:${m[2]}:00`)).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+}
+/** The Met Office's warnings in force. One warning can appear once for each region it touches. */
+export function readWeatherWarnings(xml, now) {
+  if (!/<rss|<channel/i.test(xml)) throw new Error('Weather warnings: not an RSS feed');
+  const plain = (s = '') => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  const found = new Map();
+  for (const [, item] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    const tag = (n) => plain(item.match(new RegExp(`<${n}\\b[^>]*>([\\s\\S]*?)</${n}>`, 'i'))?.[1]);
+    const title = tag('title').match(/^(yellow|amber|red) warning of (.+?) affecting (.+)$/i);
+    if (!title) continue;
+    const link = tag('link') || tag('guid'), body = tag('description');
+    const times = body.match(/valid from (.+?) to (\d{4}\s+\w+\s+\d+\s+\w+)/i);
+    const id = link.match(/[?&]id=([\w-]+)/)?.[1] ?? `${title[1]}-${title[2]}-${times?.[1] ?? ''}`;
+    const to = metTime(times?.[2], now);
+    if (to && to < now) continue;
+    const w = found.get(id) ?? { id, colour: title[1][0].toUpperCase() + title[1].slice(1).toLowerCase(), type: title[2].toLowerCase(), areas: [], valid: times ? `${times[1]} to ${times[2]}` : null, from: metTime(times?.[1], now), to, link: /^https:\/\/(www\.|weather\.)?metoffice\.gov\.uk\//.test(link) ? link.replace(/ /g, '%20') : null };
+    if (!w.areas.includes(title[3])) w.areas.push(title[3]);
+    found.set(id, w);
+  }
+  return [...found.values()];
+}
+export async function weatherWarnings(now = Date.now(), get = getJson) {
+  return { at: now, active: readWeatherWarnings(await get('https://www.metoffice.gov.uk/public/data/PWSCache/WarningsRSS/Region/UK', { as: 'text' }), now) };
 }

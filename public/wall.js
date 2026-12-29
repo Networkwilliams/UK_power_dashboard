@@ -1,5 +1,5 @@
 // Wall display: a slow tour of the map with big readings and charts, for a spare screen.
-import { stacked, lines, clock, dayName, token } from '/charts.js';
+import { stacked, lines, esc, clock, dayName, token } from '/charts.js';
 
 const $ = (id) => document.getElementById(id);
 const gw = (mw) => `${(Math.abs(mw) / 1000).toFixed(Math.abs(mw) < 9950 ? 2 : 1)} GW`;
@@ -21,6 +21,7 @@ export function startWall({ map, snap, area, fuels, colours, layer }) {
   // Each scene moves the map, then says one thing. A scene with nothing to say is skipped.
   const scenes = [
     (s) => { const r = readings(s), t = r.reduce((a, x) => a + x[1], 0), [f, v] = r[0]; go([-3.2, 54.8], 5.35); $('wall-title').textContent = `${fuels[f]} ${f === 'imports' ? 'are' : 'is'} meeting`; big(colours[f], `${Math.round((v / t) * 100)}%`, 'of Britain’s electricity needs'); return true; },
+    (s) => { const a = s.alerts?.list.find((x) => Date.now() - x.issued < 864e5 || (x.until ?? 0) > Date.now()); if (!a) return false; go([-3.2, 54.8], 5.35); $('wall-title').textContent = a.title; $('wall-card').innerHTML = `<p>${esc(a.text)}</p>`; return true; },
     (s) => { go([1.6, 54.4], 6.5); $('wall-title').textContent = 'Wind is making'; big(colours.wind, gw(s.national.mix.wind), s.stations?.turnedDownWind > 50 ? `${gw(s.stations.turnedDownWind)} more was turned down` : 'None of it is being turned down'); return true; },
     () => { if (!dash?.mix) return false; go([-3.2, 54.8], 5.35); const m = dash.mix, rows = m.rows.slice(-49); chart('The last 24 hours, in gigawatts', (el) => stacked(el, { rows, h: Math.min(430, innerHeight * 0.45), colours: m.sources.map((f) => token(f)), ends: m.sources.map((f) => fuels[f]), fmt: (v) => v / 1000, read: () => '', label: 'Last 24 hours by source' })); return true; },
     (s) => { const r = s.carbon?.regions.filter((x) => x.id <= 14).sort((a, b) => a.intensity - b.intensity); if (!r?.length) return false; go([-3.2, 54.8], 5.35, { carbon: true }); $('wall-title').textContent = 'Carbon by region'; big('#f0a35a', `${r[0].intensity} to ${r.at(-1).intensity}`, `grams per kWh, from ${r[0].name} to ${r.at(-1).name}`); return true; },

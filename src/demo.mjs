@@ -100,3 +100,16 @@ export const unitBetween = async (id, a, b) => {
 };
 export const irishUnits = async (now) => ({ at: half(now), units: Object.fromEntries(irish.flatMap((s, k) => s.units.map((u, j) => [u, run(half(now), half(now) + 3.5 * H, HALF / 2, (t) => Math.round({ wind: 26 + ((k * 5 + j) % 9) * 5, gas: k % 3 ? 210 : 0, hydro: 18, biomass: 60, storage: 0, solar: 0, other: 0 }[s.fuel] + Math.sin(t / 4e6 + k) * 4))]))) });
 export const area = async (outcode) => { if (outcode !== 'BS1') throw new Error('Sample mode knows only BS1'); return { outcode, name: 'Bristol', lat: 51.45, lon: -2.59, region: 11, regionName: 'South West England' }; };
+
+/* ---------- alerts ---------- */
+export const gusts = async (now) => {
+  const places = [['Stornoway', -6.39], ['Oban', -5.47], ['Glasgow', -4.25], ['Edinburgh', -3.19], ['Leeds', -1.55], ['Bristol', -2.59]], times = run(half(now) - 3 * H, half(now) + 60 * H, H, (t) => t).map((x) => x[0]);
+  const gust = (t, lon) => 30 + 46 * Math.exp(-(((t - half(now)) / H - 14 - (lon + 6) * 0.9) ** 2) / 40);
+  return { at: now, times, places: places.map(([name, lon]) => ({ name, lon, lat: 56, gusts: times.map((t) => gust(t, lon)) })) };
+};
+export const weatherWarnings = async (now) => ({ at: now, active: [{ id: 'sample', colour: 'Yellow', type: 'wind', areas: ['Highlands & Eilean Siar', 'Strathclyde'], valid: null, from: now + 9 * H, to: now + 24 * H, link: null }] });
+export const allTime = async (now) => ({ at: now, records: { 'Most wind': { value: 30, at: now - 90 * D }, 'Most solar': { value: 30, at: now - 200 * D }, 'Least gas': { value: 0.1, at: now - 100 * D }, 'Cleanest half hour': { value: 5, at: now - 100 * D } } });
+export const pastAlerts = (now) => [
+  { id: 'sample-record', kind: 'record', level: 'warning', at: now - 3 * D, issued: now - 3 * D + H, sent: true, title: 'Wind record: 24.02 GW', text: 'Sample alert. The most wind power since this data began in 2009.' },
+  { id: 'sample-frequency', kind: 'frequency', level: 'serious', at: now - 5 * D, issued: now - 5 * D, sent: true, title: 'Grid frequency fell to 49.64 Hz', text: 'Sample alert. It normally stays between 49.8 and 50.2 Hz.' },
+];
