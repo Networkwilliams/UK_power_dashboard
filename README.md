@@ -2,9 +2,13 @@
 
 A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts. A dashboard at `/dash` adds the last 24 hours, the forecasts and the past year.
 
-![The map on live data: glowing power stations across England and Wales, with light moving along the transmission lines, and a side panel showing wind meeting 64% of demand](docs/screenshot.png)
+![The map on live data: icons for wind farms, power stations and cables abroad across Britain, light moving along the transmission lines, power cuts as red circles, and a side panel showing wind meeting 66% of demand](docs/screenshot.png)
 
-*Live data at 23:30 on 28 December 2026, with the wind and power cuts layers on.*
+*The map on live data at 00:20 on 29 December 2026, with every layer on.*
+
+![The dashboard's chart of the past year: average daily supply by source, with wind the biggest at 31%, gas 25%, imports 14% and nuclear 12%](docs/dashboard.png)
+
+*One of the dashboard's charts: a year of supply by source.*
 
 ## Run it
 
