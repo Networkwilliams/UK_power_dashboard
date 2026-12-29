@@ -8,6 +8,7 @@
 <meta name="description" content="A live map of Britain's electricity grid, built from open data.">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -16,9 +17,11 @@
 
 <aside id="panel">
   <header>
-    <p class="brand">GB Grid Live <span id="sample" hidden>Sample data</span></p>
+    <div class="top"><p class="brand">GB Grid Live <span id="sample" hidden>Sample</span></p>
+      <nav aria-label="Site"><a href="/" aria-current="page">Map</a><a href="/dash">Dashboard</a></nav></div>
     <h1 id="headline">Reading the grid…</h1>
     <p id="asof" class="quiet"></p>
+    <p id="notice" class="notice" hidden></p>
   </header>
 
   <section aria-labelledby="mix-h">
@@ -43,6 +46,11 @@
     <table id="cables"><tbody></tbody></table>
   </details>
   <details>
+    <summary>Island of Ireland <span id="ie" class="quiet"></span></summary>
+    <table id="ireland"><tbody></tbody></table>
+    <p class="quiet">Ireland and Northern Ireland share a separate grid, joined to Britain only by cables.</p>
+  </details>
+  <details>
     <summary>Carbon intensity by region</summary>
     <table id="regions"><tbody></tbody></table>
   </details>
@@ -57,7 +65,7 @@
     <p><b>Derived:</b> each station’s output, from its declared plan and the control room’s instructions. Metered figures take days to be published.</p>
     <p><b>Estimated:</b> solar, small wind farms, regional carbon intensity.</p>
     <p><b>Illustrated:</b> the moving power on the lines. Nobody publishes this live, so it is a simplified model with no line limits or outages. The straight lines from wind farms to the grid are not real cable routes. Do not read a single line’s figure as fact.</p>
-    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by National Grid and UK Power Networks open data. Coastlines and towns: Natural Earth. Not connected to any grid operator.</p>
+    <p class="quiet">Contains BMRS data © Elexon Limited copyright and database right. Power lines © OpenStreetMap contributors (ODbL). Solar: Sheffield Solar PV_Live. Weather: Open-Meteo (CC BY 4.0). Supported by NESO Open Data and by EirGrid Group data. Neighbours: Energy-Charts.info (CC BY 4.0). Power cuts: National Grid, UK Power Networks, Northern Powergrid and SSEN. Coastlines, sea depth and towns: Natural Earth; shading near the coast is decorative. Not connected to any grid operator.</p>
   </details>
 </aside>
 
@@ -65,7 +73,7 @@
   <legend>Show</legend>
   <label><input type="checkbox" data-layer="stations" checked> Stations</label>
   <label><input type="checkbox" data-layer="flow" checked> Power flow</label>
-  <label><input type="checkbox" data-layer="weather"> Wind</label>
+  <label><input type="checkbox" data-layer="weather" checked> Wind</label>
   <label><input type="checkbox" data-layer="cuts"> Power cuts</label>
 </fieldset>
 <script type="module" src="/app.js"></script>

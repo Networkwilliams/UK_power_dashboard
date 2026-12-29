@@ -26,7 +26,7 @@ export const units = async (now) => {
   return { at: now, plans, acceptances };
 };
 export const register = async (now) => ({ at: now, units: [] });
-export const price = async (now) => ({ at: now - 3_600_000, gbpPerMWh: 61.4, niv: -20 });
+export const price = async (now) => ({ at: Math.floor(now / 1_800_000) * 1_800_000 - 3_600_000, gbpPerMWh: 61.4, niv: -20 });
 const NAMES = ['North Scotland', 'South Scotland', 'North West England', 'North East England', 'Yorkshire', 'North Wales & Merseyside', 'South Wales', 'West Midlands', 'East Midlands', 'East England', 'South West England', 'South England', 'London', 'South East England', 'England', 'Scotland', 'Wales', 'GB'];
 const GRAMS = [0, 4, 45, 12, 88, 60, 290, 130, 155, 110, 240, 170, 140, 95, 120, 3, 210, 108];
 export const carbon = async (now) => ({ at: now - 600_000, regions: NAMES.map((name, i) => ({ id: i + 1, name, intensity: GRAMS[i], index: '', mix: { wind: 40, gas: 30 } })) });
@@ -41,3 +41,35 @@ export const cutsNationalGrid = async (now) => ({ at: now, cuts: [
   { id: 'SAMPLE-1', source: 'National Grid', lat: 51.13, lon: -2.97, customers: 65, planned: false, since: at(now - 7_200_000), area: 'South West' },
   { id: 'SAMPLE-2', source: 'National Grid', lat: 51.67, lon: -3.2, customers: 7, planned: false, since: at(now - 9_200_000), area: 'South Wales' } ] });
 export const cutsUkpn = async (now) => ({ at: now, cuts: [{ id: 'SAMPLE-3', source: 'UK Power Networks', lat: 51.57, lon: 0.24, customers: 40, planned: true, since: at(now - 3_200_000), area: 'Harold Hill' }] });
+
+const H = 3_600_000, D = 24 * H, HALF = H / 2;
+const half = (now) => Math.floor(now / HALF) * HALF;
+const run = (from, to, step, f) => Array.from({ length: Math.floor((to - from) / step) }, (_, i) => { const t = from + i * step; return [t, f(t)]; });
+const hour = (t) => (t % D) / H;
+const breeze = (t) => 9500 + 5200 * Math.sin(t / 2.1e8) + 2600 * Math.sin(t / 7.3e7 + 1) + 3000 * Math.cos(((t % (365 * D)) / (365 * D)) * 2 * Math.PI);
+const load = (t) => 27000 + 6500 * Math.sin(((hour(t) - 9) / 24) * 2 * Math.PI) + 3500 * Math.cos(((t % (365 * D)) / (365 * D)) * 2 * Math.PI);
+const sun = (t) => Math.max(0, Math.sin(((hour(t) - 6) / 12) * Math.PI)) * (hour(t) > 6 && hour(t) < 18 ? 1 : 0) * (5500 - 4300 * Math.cos(((t % (365 * D)) / (365 * D)) * 2 * Math.PI));
+const row = (t) => {
+  const w = Math.max(900, breeze(t)), s = sun(t), need = load(t) - 4300 - 2100 - 500 - w - s, gas = Math.max(1500, need * 0.75), imports = need > 0 ? need * 0.25 : 0;
+  const all = gas + 4300 + 2100 + 500 + w + s + imports;
+  return [t, gas, 0, 4300, w * 0.82, w * 0.18, 450, imports, 2100, 320, s, 120, ((gas * 394 + 2100 * 120 + imports * 150) / all)].map(Math.round);
+};
+export const mixYear = async (now) => ({ at: half(now) - 4 * HALF, rows: run(Math.floor((now - 365 * D) / D) * D, half(now) - 3 * HALF, HALF, row).map((r) => r[1]) });
+export const mixDay = async (now) => ({ at: half(now) - 4 * HALF, rows: run(half(now) - 27 * H, half(now) - 3 * HALF, HALF, row).map((r) => r[1]) });
+export const carbonForecast = async (now) => ({ at: now, series: run(half(now) - D, half(now) + 2 * D, HALF, (t) => row(t)[12]).map(([t, v]) => [t, v, t >= now ? 1 : 0]) });
+export const frequencyDay = async (now) => ({ at: now - 150_000, steady: 0.41, bins: run(now - D, now, 120_000, (t) => { const m = 50 + wobble(t, 1) * 2 + Math.sin(t / 5e6) * 0.05; return [m - 0.03, m + 0.035, m]; }).map(([t, b]) => [t, ...b]) });
+export const demand = async (now) => ({ at: half(now) - HALF, actual: run(half(now) - D, half(now), HALF, (t) => Math.round(load(t) - sun(t) * 0.9)), forecast: run(half(now), half(now) + 28 * H, HALF, (t) => Math.round(load(t) - sun(t) * 0.9)) });
+export const windForecast = async (now) => ({ at: now - H, series: run(half(now) - D, half(now) + 2 * D, H, (t) => Math.round(breeze(t))) });
+export const marketPrice = async (now) => { const series = run(half(now) - D, half(now), HALF, (t) => +(62 + 30 * Math.sin(hour(t) / 3)).toFixed(2)); return { at: series.at(-1)[0], series }; };
+export const surplus = async (now) => ({ at: now - H, days: Array.from({ length: 13 }, (_, i) => [settlement(now + (i + 2) * D).date, Math.round(14000 + 6000 * Math.sin(i * 1.3))]) });
+export const margin = async (now) => ({ at: now - H / 2, series: run(half(now), half(now) + 24 * H, HALF, (t) => Math.round(21000 - (load(t) - 27000))).map(([t, v]) => [t, v, 0]) });
+export const warnings = async (now) => ({ at: now, active: [], recent: [{ type: 'ELECTRICITY MARGIN NOTICE', issued: at(now - 5 * D), from: at(now - 4.5 * D), to: at(now - 4.4 * D), cancelled: true, shortfall: null }] });
+export const constraintCosts = async (now) => ({ at: now - 6 * D, days: Array.from({ length: 358 }, (_, i) => { const t = now - (364 - i) * D, w = Math.max(0, breeze(t) - 9000); return [settlement(t).date, Math.round(w * 900), -Math.round(w * 9)]; }) });
+export const bottlenecks = async (now) => ({ at: half(now) + 10 * H, rows: [['SSHARN3', 8650, 10590], ['SCOTEX', 6100, 5900], ['SSE_SP2', 3450, 3300], ['FLOWSTH', 10100, 5100], ['ESTEX', 7000, 2300], ['SEIMPPR23', 6850, 1900]].map(([name, limit, flow]) => ({ name, t: half(now), limit, flow })) });
+export const neighbours = async (now) => ({ at: half(now), countries: [['France', 41.2, 27, 'Nuclear'], ['Belgium', 78.4, 44, 'Nuclear'], ['Netherlands', 84.1, 52, 'Fossil gas'], ['Denmark', 36.9, 81, 'Wind offshore'], ['Norway', 58.3, 99, 'Hydro water reservoir']].map(([name, price, renewables, top]) => ({ name, price, renewables, top, at: half(now) })) });
+export const ireland = async (now) => ({ at: now - 900_000, demand: 4310, wind: 3388, solar: 0, carbon: 131 });
+export const irishPrice = async (now) => ({ at: now - H, eurPerMWh: 104.2 });
+export const cutsNorthern = async (now) => ({ at: now, cuts: [{ id: 'SAMPLE-4', source: 'Northern Powergrid', lat: 53.78, lon: -1.63, customers: 91, planned: false, since: at(now - 4 * H), area: 'Yorkshire' }] });
+export const cutsSsen = async (now) => ({ at: now, cuts: [{ id: 'SAMPLE-5', source: 'SSEN', lat: 57.5, lon: -4.2, customers: 120, planned: false, since: at(now - 2 * H), area: 'Highland' }] });
+export const pricesOn = async (date) => run(Date.parse(date), Math.min(Date.parse(date) + D, Date.now() - H), HALF, (t) => +(150 - breeze(t) / 130 + 35 * Math.sin((hour(t) - 11) / 24 * 4 * Math.PI)).toFixed(2));
+export const bidsIn = async () => ({ published: true, units: new Map([['SGRWO-3', { mwh: 260 + 180 * Math.random(), paid: 9100 }]]) });

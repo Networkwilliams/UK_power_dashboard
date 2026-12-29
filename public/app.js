@@ -33,6 +33,7 @@ const map = new maplibregl.Map({
     version: 8,
     sources: {
       land: { type: 'geojson', data: '/data/land.json' },
+      water: { type: 'geojson', data: '/data/sea.json', attribution: 'Natural Earth' },
       lines: { type: 'geojson', data: none, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
       links: { type: 'geojson', data: none },
       cables: { type: 'geojson', data: none },
@@ -42,9 +43,13 @@ const map = new maplibregl.Map({
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': css.getPropertyValue('--sea').trim() } },
-      { id: 'coast-glow', type: 'line', source: 'land', paint: { 'line-color': '#2c5673', 'line-width': 9, 'line-blur': 9, 'line-opacity': 0.3 } },
-      { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#101b2a', '#0b1420'] } },
-      { id: 'coast', type: 'line', source: 'land', paint: { 'line-color': ['match', ['get', 'iso'], 'GBR', '#35506a', '#1f3245'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 1.4] } },
+      // Shallow water lightens towards the coast; beyond the shelf, real depth darkens it.
+      { id: 'shelf', type: 'fill', source: 'water', filter: ['has', 'band'], paint: { 'fill-antialias': false, 'fill-color': '#2b7f9c', 'fill-opacity': ['interpolate', ['linear'], ['get', 'band'], 1, 0.045, 8, 0.085] } },
+      { id: 'deep', type: 'fill', source: 'water', filter: ['has', 'depth'], paint: { 'fill-antialias': false, 'fill-color': ['match', ['get', 'depth'], 200, '#06101c', 1000, '#050c17', 2000, '#040912', '#03070e'], 'fill-opacity': 0.82 } },
+      { id: 'depth-lines', type: 'line', source: 'water', filter: ['has', 'depth'], paint: { 'line-color': '#2f6580', 'line-width': 0.7, 'line-opacity': 0.42 } },
+      { id: 'surf', type: 'line', source: 'land', paint: { 'line-color': '#4fb4cf', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-opacity': 0.34 } },
+      { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#131d29', '#0e161f'] } },
+      { id: 'coast', type: 'line', source: 'land', paint: { 'line-color': ['match', ['get', 'iso'], 'GBR', '#5f93ab', '#33566a'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 1.4] } },
       { id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4d6880', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 1.3], 'line-opacity': ['match', ['get', 'kv'], 400, 0.7, 0.45] } },
       // A soft band under each line: wider and brighter where the model puts more power.
       { id: 'lines-glow', type: 'line', source: 'lines', filter: ['>', ['get', 'mw'], 0], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': byFuel, 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 4, 9, 9], 'line-opacity': ['interpolate', ['linear'], ['get', 'mw'], 0, 0.05, 3000, 0.36], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['get', 'mw'], 0, 2, 4000, 9], 9, ['interpolate', ['linear'], ['get', 'mw'], 0, 5, 4000, 22]] } },
@@ -176,10 +181,53 @@ function drawFlow(time) {
   }
   ctx.globalCompositeOperation = 'source-over';
 }
-function drawWind() {
+/* Wind: streaks that drift with the forecast wind at turbine height. */
+let field = null, streaks = [], lastWind = 0;
+function readWind(points) {
+  const lats = [...new Set(points.map((p) => p.lat))].sort((a, b) => a - b), lons = [...new Set(points.map((p) => p.lon))].sort((a, b) => a - b);
+  const at = new Map(points.map((p) => { const a = ((p.from + 180) * Math.PI) / 180; return [`${p.lat},${p.lon}`, [Math.sin(a) * p.speed, Math.cos(a) * p.speed]]; }));
+  field = { lats, lons, at };
+}
+/** Wind [east, north] in m/s between the four nearest forecast points. */
+function windAt(lon, lat) {
+  const { lats, lons, at } = field;
+  const cell = (list, v) => { const k = Math.min(list.length - 2, Math.max(0, list.findIndex((x) => x > v) - 1)); return [k, Math.min(1, Math.max(0, (v - list[k]) / (list[k + 1] - list[k])))]; };
+  const [i, u] = cell(lats, lat), [j, v] = cell(lons, lon);
+  const g = (a, b) => at.get(`${lats[a]},${lons[b]}`) ?? [0, 0];
+  const [p, q, r, s] = [g(i, j), g(i, j + 1), g(i + 1, j), g(i + 1, j + 1)];
+  return [0, 1].map((k) => (p[k] * (1 - v) + q[k] * v) * (1 - u) + (r[k] * (1 - v) + s[k] * v) * u);
+}
+const TRAIL = 16;
+function drawWind(ms) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, want = Math.min(420, Math.round((w * h) / 3400));
+  const step = Math.min(0.06, (ms - lastWind) / 1000); lastWind = ms;
+  while (streaks.length < want) streaks.push({ life: 0 });
+  streaks.length = want;
+  ctx.lineCap = 'round'; ctx.lineWidth = 1.1; ctx.strokeStyle = '#a9d8ea';
+  // Three strengths of ink, each drawn in one go: far cheaper than a stroke per segment.
+  const ink = [new Path2D(), new Path2D(), new Path2D()];
+  for (const s of streaks) {
+    if (s.life <= 0) {
+      const p = [Math.random() * w, Math.random() * h], g = map.unproject(p);
+      Object.assign(s, { trail: [p], life: 1.5 + Math.random() * 3, inside: g.lng > -12 && g.lng < 8 && g.lat > 48 && g.lat < 61.5 });
+      if (s.inside) s.v = windAt(g.lng, g.lat);
+    }
+    s.life -= step || 0.016;
+    if (!s.inside) continue;
+    const [x, y] = s.trail.at(-1);
+    s.trail.push([x + s.v[0] * 3.1 * step, y - s.v[1] * 3.1 * step]);
+    if (s.trail.length > TRAIL) s.trail.shift();
+    const n = s.trail.length;
+    for (let k = 1; k < n; k++) { const path = ink[Math.floor(((k - 1) / TRAIL) * 3)]; path.moveTo(...s.trail[k - 1]); path.lineTo(...s.trail[k]); }
+  }
+  ink.forEach((path, k) => { ctx.globalAlpha = [0.1, 0.22, 0.42][k]; ctx.stroke(path); });
+  ctx.globalAlpha = 1;
+}
+/** For people who prefer no motion: one still arrow per forecast point. */
+function drawArrows() {
   ctx.strokeStyle = '#9fc4d8'; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.5;
   for (const w of snap.weather.points) {
-    const p = map.project([w.lon, w.lat]), a = ((w.from + 180) * Math.PI) / 180, l = 5 + w.speed * 2;
+    const p = map.project([w.lon, w.lat]), a = ((w.from + 180) * Math.PI) / 180, l = 5 + w.speed * 1.5;
     const [dx, dy] = [Math.sin(a), -Math.cos(a)], [x, y] = [p.x + dx * l, p.y + dy * l];
     ctx.beginPath();
     ctx.moveTo(p.x - dx * l, p.y - dy * l); ctx.lineTo(x, y);
@@ -192,12 +240,12 @@ function frame(ms) {
   if (!still.matches || redraw) {
     if (redraw) project();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (field && shown('weather')) { if (still.matches) drawArrows(); else drawWind(ms); }
     drawFlow(still.matches ? 0 : ms / 1000);
-    if (snap?.weather && shown('weather')) drawWind();
   }
   requestAnimationFrame(frame);
 }
-map.on('move', () => { redraw = true; });
+map.on('move', () => { redraw = true; streaks = []; });
 map.on('resize', resize);
 
 /* ---------- panel ---------- */
@@ -249,6 +297,17 @@ function render() {
     $('held').textContent = power(snap.stations.turnedDownWind);
     $('unplaced').textContent = snap.stations.unplacedMw ? `${power(snap.stations.unplacedMw)} is from units not on the map yet. It is counted in the national figures.` : '';
   }
+  if (snap.weather) readWind(snap.weather.points);
+  const ie = snap.ireland;
+  if (ie) {
+    $('ie').textContent = `demand ${power(ie.demand)}`;
+    const line = (k, v) => (v == null ? '' : `<tr><th scope="row">${k}</th><td>${v}</td></tr>`);
+    $('ireland').tBodies[0].innerHTML = line('Demand', power(ie.demand)) + line('Wind', ie.wind == null ? null : power(ie.wind)) + line('Solar', ie.solar == null ? null : power(ie.solar))
+      + line('Carbon intensity', ie.carbon == null ? null : `${ie.carbon} g/kWh`) + line('Balancing price', ie.eurPerMWh == null ? null : `€${ie.eurPerMWh.toFixed(2)}/MWh`);
+  }
+  const warn = snap.warnings?.[0];
+  $('notice').hidden = !warn;
+  if (warn) $('notice').textContent = `Notice from the control room: ${warn.type.toLowerCase()}, ${clock(warn.from)} to ${clock(warn.to)}.`;
   map.getSource('stations').setData(points((snap.stations?.list ?? []).filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
   map.getSource('cuts').setData(points(snap.cuts ?? [], ({ lat, lon, ...p }) => p));
   map.getSource('cables').setData(lines(snap.interconnectors ?? [], (c) => [c.at, c.far], (c) => ({ name: c.name, country: c.country, mw: c.mw })));
@@ -290,6 +349,11 @@ map.on('load', async () => {
     const el = document.createElement('div');
     el.className = 'town'; el.textContent = t.name;
     new maplibregl.Marker({ element: el, anchor: t.name === 'Cardiff' ? 'right' : 'left' }).setLngLat([t.lon, t.lat]).addTo(map);
+  }
+  for (const [name, at] of [['North\nSea', [1.9, 56.1]], ['Irish Sea', [-4.95, 53.75]], ['English Channel', [-2.6, 50.05]], ['Celtic Sea', [-7.2, 50.6]], ['Atlantic\nOcean', [-10.6, 55.6]], ['Norwegian\nSea', [1.5, 61.6]]]) {
+    const el = document.createElement('div');
+    el.className = 'sea-name'; el.textContent = name;
+    new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map);
   }
   requestAnimationFrame(frame);
   refresh();

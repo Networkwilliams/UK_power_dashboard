@@ -20,3 +20,9 @@ export function settlement(t = Date.now()) {
 }
 
 export const iso = (t) => new Date(t).toISOString().slice(0, 16) + 'Z';
+
+/** ms for a wall-clock time in London, written like 2026-12-28T22:30:00. */
+export function fromLondon(text) {
+  const wall = Date.parse(`${text}Z`);
+  return wall - offset(wall - offset(wall));
+}

@@ -8,6 +8,8 @@ import { deriveUnits } from './output.mjs';
 import { INTERCONNECTORS } from './interconnectors.mjs';
 import { prepare, powerFlow, nearest } from './flow.mjs';
 import { downloadGrid } from './grid.mjs';
+import { History } from './history.mjs';
+import { dashboard, yearSummary } from './dash.mjs';
 
 const MIN = 60_000;
 const towns = JSON.parse(readFileSync(new URL('../data/towns.json', import.meta.url)));
@@ -25,17 +27,35 @@ export const FEEDS = {
   embeddedWind: { label: 'Small wind farms', source: 'NESO', every: 30 * MIN, stale: 180 * MIN, kind: 'estimated' },
   weather: { label: 'Wind and cloud', source: 'Open-Meteo', every: 30 * MIN, stale: 120 * MIN, kind: 'modelled' },
   cutsNationalGrid: { label: 'Power cuts: Midlands, South West, S Wales', source: 'National Grid', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+  cutsNorthern: { label: 'Power cuts: North East, Yorkshire', source: 'Northern Powergrid', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+  cutsSsen: { label: 'Power cuts: north Scotland, central south', source: 'SSEN', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+  frequencyDay: { label: 'Frequency, last 24 hours', source: 'Elexon', every: 10 * MIN, stale: 30 * MIN, kind: 'measured' },
+  demand: { label: 'Demand and its forecast', source: 'Elexon', every: 10 * MIN, stale: 120 * MIN, kind: 'measured' },
+  windForecast: { label: 'Wind forecast', source: 'Elexon', every: 30 * MIN, stale: 12 * 60 * MIN, kind: 'forecast' },
+  marketPrice: { label: 'Market price', source: 'Elexon', every: 15 * MIN, stale: 120 * MIN, kind: 'measured' },
+  margin: { label: 'Spare power, next day', source: 'Elexon', every: 30 * MIN, stale: 180 * MIN, kind: 'forecast' },
+  surplus: { label: 'Spare power, 2 to 14 days', source: 'Elexon', every: 60 * MIN, stale: 36 * 60 * MIN, kind: 'forecast' },
+  warnings: { label: 'Control room notices', source: 'Elexon', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
+  carbonForecast: { label: 'Carbon forecast', source: 'Carbon Intensity API', every: 30 * MIN, stale: 120 * MIN, kind: 'forecast' },
+  mixDay: { label: 'Generation mix, last 24 hours', source: 'NESO', every: 15 * MIN, stale: 240 * MIN, kind: 'measured' },
+  mixYear: { label: 'Generation mix, past year', source: 'NESO', every: 12 * 60 * MIN, stale: 36 * 60 * MIN, kind: 'measured' },
+  constraintCosts: { label: 'Cost of full power lines', source: 'NESO', every: 12 * 60 * MIN, stale: 14 * 24 * 60 * MIN, kind: 'measured' },
+  bottlenecks: { label: 'Bottleneck limits', source: 'NESO', every: 60 * MIN, stale: 60 * MIN, kind: 'forecast' },
+  neighbours: { label: 'Neighbours’ prices and mix', source: 'Energy-Charts', every: 60 * MIN, stale: 180 * MIN, kind: 'measured' },
+  ireland: { label: 'Ireland: demand, wind and carbon', source: 'EirGrid', every: 10 * MIN, stale: 90 * MIN, kind: 'measured' },
+  irishPrice: { label: 'Ireland: balancing price', source: 'SEMO', every: 15 * MIN, stale: 180 * MIN, kind: 'measured' },
   cutsUkpn: { label: 'Power cuts: London, South East, East', source: 'UK Power Networks', every: 5 * MIN, stale: 30 * MIN, kind: 'measured' },
 };
 
 export class Store {
-  constructor({ gridFile, feeds = sources, log = console } = {}) {
+  constructor({ gridFile, historyFile, feeds = sources, log = console } = {}) {
     Object.assign(this, { gridFile, fetchers: feeds, log });
     this.data = {};
     this.state = Object.fromEntries(Object.keys(FEEDS).map((k) => [k, { ok: null, error: null, tried: null }]));
     this.index = buildIndex();
     this.grid = null; this.net = null; this.gridError = null;
     this.timers = [];
+    this.history = new History({ file: historyFile, fetchers: feeds, log, gap: feeds === sources ? 1500 : 0, isWind: (id) => this.index.find(id)?.fuel === 'WIND' });
   }
 
   async poll(name) {
@@ -45,7 +65,8 @@ export class Store {
       this.data[name] = await this.fetchers[name](Date.now());
       state.ok = true; state.error = null;
       if (name === 'register') this.index = buildIndex(this.data.register.units);
-      this.cache = null;
+      if (name === 'mixYear') this.year = yearSummary(this.data.mixYear);
+      this.cache = null; this.dashCache = null;
     } catch (err) {
       // Keep the last good reading; its age tells the reader how old it is.
       state.ok = false; state.error = err.message;
@@ -63,11 +84,29 @@ export class Store {
       };
       return run();
     };
-    this.ready = Promise.all(Object.entries(FEEDS).map(([k, f]) => loop(k, f.every)));
+    this.first = Object.fromEntries(Object.entries(FEEDS).map(([k, f]) => [k, loop(k, f.every)]));
+    this.ready = Promise.all(Object.values(this.first));
+    this.startHistory();
     await this.loadGrid();
   }
 
-  stop() { this.stopped = true; this.timers.forEach(clearTimeout); }
+  async startHistory() {
+    await this.first.register; // the register says which units are wind farms
+    const run = async () => {
+      try { await this.history.update(); this.historyError = null; } catch (err) { this.historyError = err.message; this.log.warn(`[history] ${err.message}`); }
+      this.dashCache = null;
+      // Keep going while the year is still filling in, then settle down.
+      if (!this.stopped) this.timers.push(setTimeout(run, (this.history.complete || this.historyError ? 10 : 1) * MIN));
+    };
+    run();
+  }
+
+  dash(now = Date.now()) {
+    if (!this.dashCache || now - this.dashCache.t > 30_000) this.dashCache = { t: now, value: dashboard(this, now) };
+    return this.dashCache.value;
+  }
+
+  stop() { this.stopped = true; this.history.stopped = true; this.timers.forEach(clearTimeout); }
 
   setGrid(grid) { this.grid = grid; this.net = prepare(grid); this.cache = null; }
 
@@ -118,8 +157,10 @@ export class Store {
     if (d.frequency) value.frequency = { at: when(d.frequency), hz: d.frequency.series.at(-1)[1], series: d.frequency.series };
     if (d.price) value.price = { at: when(d.price), gbpPerMWh: d.price.gbpPerMWh };
     if (d.carbon) value.carbon = { at: when(d.carbon), regions: d.carbon.regions };
+    if (d.ireland) value.ireland = { ...d.ireland, at: when(d.ireland), eurPerMWh: d.irishPrice?.eurPerMWh ?? null };
+    if (d.warnings) value.warnings = d.warnings.active;
     if (d.weather) value.weather = { at: when(d.weather), points: d.weather.points };
-    const cuts = [d.cutsNationalGrid, d.cutsUkpn].filter(Boolean);
+    const cuts = [d.cutsNationalGrid, d.cutsUkpn, d.cutsNorthern, d.cutsSsen].filter(Boolean);
     if (cuts.length) value.cuts = cuts.flatMap((c) => c.cuts);
 
     // Plans cover one half hour; never read them past their end.
@@ -143,6 +184,11 @@ export class Store {
     }
     this.cache = { t: now, value };
     return value;
+  }
+
+  extraMetrics(now = Date.now()) {
+    const d = this.data, next = (s) => s?.find((r) => r[0] > now)?.[1];
+    return { market: d.marketPrice?.series.at(-1)[1], neighbours: d.neighbours?.countries, forecast: { demand: next(d.demand?.forecast) ?? NaN, wind: next(d.windForecast?.series) ?? NaN } };
   }
 
   status(now = Date.now()) {

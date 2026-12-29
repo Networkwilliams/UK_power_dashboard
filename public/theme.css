@@ -1,0 +1,14 @@
+:root {
+  color-scheme: dark;
+  --sea: #07131f; --paper: #0b1420; --ink: #e8f0f6; --quiet: #94a8b9; --rule: #1e2f41; --accent: #8fd0e6;
+  --wind: #3cc8d2; --gas: #f0703a; --nuclear: #a08cf5; --solar: #f4d35e; --biomass: #3fae49; --hydro: #4a90ee;
+  --storage: #e8609a; --imports: #cfd9e0; --other: #8793a0;
+}
+.icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; color: var(--c); --bg: var(--sea); }
+.brand { white-space: nowrap; display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; color: var(--accent); }
+nav { display: flex; gap: 14px; }
+nav a { color: var(--quiet); text-decoration: none; padding: 3px 0; border-bottom: 2px solid transparent; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current] { color: var(--ink); border-color: var(--accent); }
+a:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.notice { margin: 0; padding: 10px 14px; border-radius: 6px; background: #4a3208; color: #ffe2a6; }

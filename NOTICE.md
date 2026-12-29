@@ -5,16 +5,18 @@ Fetched while running:
 - Contains BMRS data © Elexon Limited copyright and database right.
 - Transmission lines and substations © OpenStreetMap contributors, Open Database Licence 1.0. `cache/grid.json` is a derived database under the same licence.
 - Carbon Intensity API: NESO, with the University of Oxford, EDF Europe and WWF. CC BY 4.0.
-- Embedded wind forecast: supported by National Energy System Operator Open Data.
+- Embedded wind, generation mix, constraint limits and constraint costs: supported by National Energy System Operator Open Data.
 - Sheffield Solar PV_Live, University of Sheffield.
 - Weather data by Open-Meteo.com, CC BY 4.0.
-- Live power cuts: National Grid Electricity Distribution open data, and UK Power Networks open data.
+- Neighbouring countries: Energy-Charts.info (Fraunhofer ISE), CC BY 4.0. Day-ahead prices from Bundesnetzagentur | SMARD.de, CC BY 4.0.
+- Ireland: supported by EirGrid Group data. Balancing price from SEMO.
+- Live power cuts: open data from National Grid Electricity Distribution, UK Power Networks, Northern Powergrid and SSEN Distribution (CC BY 4.0).
 
 Bundled in `data/` (rebuilt by `scripts/build_static.py`):
 
 - `stations.json`: [Power Station Dictionary](https://github.com/OSUKED/Power-Station-Dictionary), MIT Licence, © 2016 Open Power System Data.
 - `repd-sites.json`: Renewable Energy Planning Database, Q2 2021. Contains public sector information licensed under the Open Government Licence v3.0.
-- `towns.json`, `land.json`: Natural Earth, public domain.
+- `towns.json`, `land.json`, `sea.json`: Natural Earth, public domain. The bands near the coast in `sea.json` are decoration, not depth.
 - `manual.json`, and the cable positions in `src/interconnectors.mjs`: placed by hand and approximate.
 
 The Power Station Dictionary's licence:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild the small static files in data/ from their public sources.
 
-  pip install pyproj
+  pip install pyproj shapely
   git clone --depth 1 https://github.com/OSUKED/Power-Station-Dictionary psd
   git clone --depth 1 https://github.com/nvkelso/natural-earth-vector ne
   python3 scripts/build_static.py psd ne
@@ -37,7 +37,7 @@ for r in rows(src / "dictionary/ids.csv"):
         "id": r["dictionary_id"],
         "name": (common.get(r["dictionary_id"]) or r["name"] or units[0]).strip(),
         "lon": round(float(p["longitude"]), 4), "lat": round(float(p["latitude"]), 4),
-        "fuel": max(set(fuels), key=fuels.count) if fuels else None,
+        "fuel": max(sorted(set(fuels)), key=fuels.count) if fuels else None,
         "units": units,
     })
 dump("stations.json", stations)
@@ -98,3 +98,28 @@ for f in json.load(open(ne / "geojson/ne_10m_admin_0_countries.geojson"))["featu
         land.append({"type": "Feature", "properties": {"iso": iso},
                      "geometry": {"type": "MultiPolygon", "coordinates": kept}})
 dump("land.json", {"type": "FeatureCollection", "features": land})
+
+# 5. The sea: real depth (Natural Earth bathymetry, public domain) for deep
+# water, and soft bands by distance from the coast for the shallow shelf, which
+# that data does not divide. The bands are decoration, not soundings.
+from shapely.geometry import shape, box, mapping
+from shapely.ops import unary_union
+from shapely.affinity import scale
+clip = box(*BOX)
+sea = []
+def layer(geom, tol, **props):
+    g = geom.intersection(clip).simplify(tol)
+    if g.is_empty:
+        return
+    polys = [p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon" and p.area > 0.01]
+    coords = [[[[round(x, 2), round(y, 2)] for x, y in r.coords] for r in (p.exterior, *p.interiors)] for p in polys]
+    sea.append({"type": "Feature", "properties": props, "geometry": {"type": "MultiPolygon", "coordinates": coords}})
+shore = unary_union([shape(f["geometry"]).buffer(0) for f in land])
+# Work in a squashed space so distances are even east-west and north-south.
+flat = scale(shore, xfact=0.58, yfact=1, origin=(0, 0))
+for i, d in enumerate((1.7, 1.25, 0.9, 0.62, 0.4, 0.24, 0.13, 0.06)):
+    layer(scale(flat.buffer(d, quad_segs=6), xfact=1 / 0.58, yfact=1, origin=(0, 0)), 0.02, band=i + 1)
+for name, depth in (("K_200", 200), ("J_1000", 1000), ("I_2000", 2000), ("H_3000", 3000)):
+    fs = json.load(open(ne / f"geojson/ne_10m_bathymetry_{name}.geojson"))["features"]
+    layer(unary_union([shape(f["geometry"]).buffer(0).intersection(clip) for f in fs]), 0.015, depth=depth)
+dump("sea.json", {"type": "FeatureCollection", "features": sea})

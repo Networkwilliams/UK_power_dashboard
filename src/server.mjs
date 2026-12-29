@@ -23,11 +23,13 @@ export function createApp(store) {
     const json = (code, obj) => send(code, 'application/json', JSON.stringify(obj));
     try {
       if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'GET only' });
-      const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (path === '/dash' || path === '/dash/') path = '/dash.html';
       if (path === '/api/snapshot') return json(200, store.snapshot());
+      if (path === '/api/dash') return json(200, store.dash());
       if (path === '/api/status') return json(200, store.status());
       if (path === '/api/grid') return store.grid ? json(200, store.grid) : json(503, { error: store.gridError ?? 'The grid is still downloading' });
-      if (path === '/metrics') return send(200, 'text/plain; version=0.0.4', metrics(store.snapshot(), store.status()));
+      if (path === '/metrics') return send(200, 'text/plain; version=0.0.4', metrics(store.snapshot(), store.status(), store.extraMetrics()));
       if (path === '/healthz') return send(200, 'text/plain', 'ok\n');
 
       const [prefix, dir] = MOUNTS.find(([p]) => path.startsWith(p));
@@ -48,7 +50,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 8050);
   const gridFile = process.env.GRID_FILE ?? join(ROOT, 'cache/grid.json');
   const demo = process.argv.includes('--demo');
-  const store = new Store({ gridFile, feeds: demo ? await import('./demo.mjs') : undefined });
+  const historyFile = demo ? undefined : process.env.HISTORY_FILE ?? join(ROOT, 'cache/history.json');
+  const store = new Store({ gridFile, historyFile, feeds: demo ? await import('./demo.mjs') : undefined });
   store.sample = demo;
   const app = createApp(store).listen(port, () => console.log(`gb-grid-live on http://localhost:${port}${demo ? ' (SAMPLE DATA)' : ''}`));
   store.start();

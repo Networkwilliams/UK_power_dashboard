@@ -1,6 +1,6 @@
 # GB Grid Live
 
-A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts.
+A self-hosted live map of Britain's electricity grid: what each power station is making, how power may be moving, cables abroad, frequency, price, carbon and power cuts. A dashboard at `/dash` adds the last 24 hours, the forecasts and the past year.
 
 ![The map on live data: glowing power stations across England and Wales, with light moving along the transmission lines, and a side panel showing wind meeting 64% of demand](docs/screenshot.png)
 
@@ -18,7 +18,9 @@ npm start         # http://localhost:8050
 
 Or with Docker: `docker compose up -d --build`
 
-The first start downloads the transmission lines from OpenStreetMap, which can take a few minutes. The map works meanwhile, without power flow. The result is kept in `cache/grid.json`.
+The dashboard fills in as it runs. Most of it appears within a minute, neighbouring countries take a few minutes, and the first year of prices takes about 20 minutes because Elexon serves one day at a time. It is saved in `cache/history.json`, so that happens once.
+
+The first start also downloads the transmission lines from OpenStreetMap, which can take a few minutes. The map works meanwhile, without power flow. The result is kept in `cache/grid.json`.
 
 | Command | What it does |
 | --- | --- |
@@ -26,7 +28,7 @@ The first start downloads the transmission lines from OpenStreetMap, which can t
 | `npm test` | Runs the tests, no network needed |
 | `npm run grid` | Downloads the transmission lines again |
 
-Settings, as environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `OVERPASS_URL` (to use another OpenStreetMap query server).
+Settings, as environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `HISTORY_FILE` (`cache/history.json`), `OVERPASS_URL` (to use another OpenStreetMap query server).
 
 ## How it works
 
@@ -36,7 +38,10 @@ Elexon, NESO, Sheffield Solar, …  →  sources.mjs   one function per feed
                                      output.mjs    plan + instructions = station output
                                      stations.mjs  joins units to places
                                      flow.mjs      estimates power on each line
+                                     history.mjs   saves a year of prices to disk
+                                     dash.mjs      shapes it all for the dashboard
                                   →  /api/snapshot →  the map, once a minute
+                                  →  /api/dash     →  the dashboard, once a minute
 ```
 
 Upstream APIs are polled by the server only, so ten open browsers cost the same as one.
@@ -50,15 +55,27 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 | Data | Source | Asked every | Kind |
 | --- | --- | --- | --- |
 | Output by fuel, cables abroad | Elexon `FUELINST` | 2 min | Measured |
-| Frequency | Elexon `FREQ` | 1 min | Measured |
+| Frequency, now and 24 hours | Elexon `FREQ` | 1 and 10 min | Measured |
 | Station output | Elexon `PN` and `BOALF` | 1 min | Derived |
-| System price | Elexon system prices | 10 min | Measured |
+| System price, now and past year | Elexon system prices | 10 min | Measured |
+| Market price | Elexon `MID` | 15 min | Measured |
+| Demand and its forecast | Elexon `INDO`, `NDF` | 10 min | Measured, forecast |
+| Wind forecast | Elexon `WINDFOR` | 30 min | Forecast |
+| Spare power, next day and 2 to 14 days | Elexon `LOLPDRM`, `OCNMFD` | 30 and 60 min | Forecast |
+| Wind turned down, and what it cost | Elexon settled bids | Each half hour | Measured |
+| Control room notices | Elexon `SYSWARN` | 5 min | Measured |
 | Unit register | Elexon BM units | Daily | Reference |
-| Regional carbon intensity | Carbon Intensity API | 10 min | Estimated |
-| Solar | Sheffield Solar PV_Live | 10 min | Estimated |
+| Generation mix, 24 hours and past year | NESO | 15 min and 12 hours | Measured |
 | Small wind farms | NESO embedded forecast | 30 min | Estimated |
+| Bottleneck flows and limits | NESO day-ahead constraints | Hourly | Forecast |
+| Cost of full power lines | NESO constraint breakdown | 12 hours | Measured |
+| Carbon intensity, regions and forecast | Carbon Intensity API | 10 and 30 min | Estimated |
+| Solar | Sheffield Solar PV_Live | 10 min | Estimated |
+| Ireland: demand, wind, solar, carbon | EirGrid | 10 min | Measured |
+| Ireland: balancing price | SEMO | 15 min | Measured |
+| Neighbours' prices and mix | Energy-Charts | Hourly | Measured |
 | Wind and cloud | Open-Meteo | 30 min | Modelled |
-| Power cuts | National Grid, UK Power Networks | 5 min | Measured |
+| Power cuts | National Grid, UK Power Networks, Northern Powergrid, SSEN | 5 min | Measured |
 | Lines and substations | OpenStreetMap via Overpass | Once | Mapped |
 | Station positions | Power Station Dictionary, REPD, `data/manual.json` | Bundled | Mapped |
 
@@ -67,6 +84,7 @@ Check each source's terms before you publish a public site. In particular, Open-
 ## API
 
 - `GET /api/snapshot`: everything the map shows
+- `GET /api/dash`: everything the dashboard shows
 - `GET /api/status`: the age and state of each feed
 - `GET /api/grid`: the network of lines and substations
 - `GET /metrics`: Prometheus format, for Grafana
@@ -88,7 +106,7 @@ The bundled station list dates from 2024, so newer sites can be missing. `npm ru
 
 ## Not included
 
-This does not yet cover the island of Ireland (EirGrid, SEMO), neighbours' generation and prices (Energy-Charts), Northern Powergrid's power cuts, network bottlenecks, control room notices, and history since 2017. To add a feed, write a function in `src/sources.mjs` and list it in `FEEDS` in `src/store.mjs`.
+Individual Irish power stations, live power cuts from SP Energy Networks and Electricity North West, and replaying past days on the map. NESO starts a new constraint cost file each April: add its ID to `CONSTRAINT_YEARS` in `src/sources.mjs`. To add a feed, write a function in `src/sources.mjs` and list it in `FEEDS` in `src/store.mjs`.
 
 ## Licence
 
