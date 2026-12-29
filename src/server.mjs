@@ -46,7 +46,7 @@ export function createHandler(store) {
     try {
       if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'GET only' });
       let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-      if (path === '/wall' || path === '/wall/') path = '/index.html';
+      if (/^\/(wall|stream)\/?$/.test(path)) path = '/index.html';
       if (path === '/dash' || path === '/dash/') path = '/dash.html';
       if (path === '/api/snapshot') return json(200, store.snapshot());
       if (path === '/api/dash') return json(200, store.dash());

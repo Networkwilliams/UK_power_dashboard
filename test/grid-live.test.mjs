@@ -422,3 +422,31 @@ test('plain HTTP sends other computers to HTTPS, but not this one, health checks
   assert.equal((await ask('/metrics', 'mac.local:8050'))[0], 200);
 });
 
+
+test('the week and month use whole UK days, compare like with like, and admit gaps', async () => {
+  const { periods } = await import('../src/dash.mjs');
+  const start = T('2026-05-01T23:00:00Z'), HALF = H / 2; // midnight on 2 May, in summer time
+  const wind = (t) => (t >= start + 53 * 24 * H ? 20000 : 10000);
+  const row = (t) => [t, 5000, 0, 4000, wind(t), 0, 0, 1000, 0, 0, 0, 0, 90];
+  const rows = Array.from({ length: 60 * 48 + 10 }, (_, i) => row(start + i * HALF));
+  const prices = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [new Date(T('2026-05-02') + i * 24 * H).toISOString().slice(0, 10), [[0, i < 30 ? 50 : 100], [1, i === 59 ? -10 : 100]]]));
+  const p = periods({ year: rows.slice(0, -60), day: rows.slice(-80), prices });
+  assert.equal(p.to, '2026-06-30', 'the unfinished day is left out');
+  assert.deepEqual([p.week.days.length, p.month.days.length, p.week.days[0][0]], [7, 30, '2026-06-24']);
+  const at = p.sources.indexOf('wind');
+  assert.deepEqual([p.week.mw[at], p.week.before.mw[at]], [20000, 10000]);
+  assert.equal(p.week.gwh, 30 * 24 * 7);
+  assert.equal(p.week.price.belowZero, 1);
+  delete prices['2026-06-29'];
+  assert.equal(periods({ year: rows, prices }).week.price, null, 'no average price when a day is missing');
+  assert.equal(periods({ year: rows.slice(-20 * 48) }).month, null, 'no month from 20 days');
+  const holes = rows.filter((r, i) => i < 55 * 48 || i > 57 * 48);
+  assert.ok(periods({ year: holes }).week === null || periods({ year: holes }).week.days.length === 7);
+});
+
+test('/wall and /stream both open the map page', async (t) => {
+  const app = createApp(new Store({ log: { warn() {}, info() {} } })).listen(0);
+  t.after(() => app.close());
+  await new Promise((r) => app.once('listening', r));
+  for (const path of ['/wall', '/stream', '/stream/']) assert.match(await (await fetch(`http://localhost:${app.address().port}${path}`)).text(), /id="wall-ticker"/);
+});

@@ -53,6 +53,8 @@ function axes({ w, h, x0, x1, lo, hi, fmt = String, right = R }) {
   if (span <= 3.2 * D) {
     const step = (span > 1.6 * D ? 12 : w < 480 ? 6 : 3) * H;
     for (let t = Math.ceil(x0 / step) * step; t <= x1; t += step) if (x(t) < w - right - 12 && x(t) > L + 12) g += `<text x="${x(t)}" y="${h - 6}" text-anchor="middle">${clock(t) === '00:00' ? dayName(t, { weekday: 'short' }) : clock(t)}</text>`;
+  } else if (span <= 45 * D) {
+    for (let t = Math.ceil(x0 / D) * D, k = 0; t <= x1; t += D, k++) if (k % 5 === 0 && x(t) < w - right - 18) g += `<text x="${Math.max(L + 14, x(t))}" y="${h - 6}" text-anchor="middle">${dayName(t, { day: 'numeric', month: 'short' })}</text>`;
   } else {
     const d = new Date(x0); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1);
     for (let k = 0; d.getTime() < x1; d.setUTCMonth(d.getUTCMonth() + 1), k++) if ((w > 560 || k % 2 === 0) && x(+d) < w - right - 14) g += `<text x="${x(+d)}" y="${h - 6}" text-anchor="middle">${d.toLocaleDateString('en-GB', { month: 'short' })}</text>`;
@@ -100,6 +102,26 @@ export function lines(el, { series = [], band, bandColour, refs = [], shade, h =
   el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}">${g}${s}<line class="mark" y1="${T}" y2="${h - B}" stroke="#fff" stroke-opacity=".6" style="display:none"/></svg>`;
   const ts = [...new Set(src.map((p) => p[0]))].sort((a, b) => a - b);
   readable(el, { count: ts.length, label, find: (px) => nearest(ts, x, px), at: (i) => ({ x: x(ts[i]), html: read(ts[i], i) }) });
+}
+
+/** One stacked column a day, to be looked at rather than read out. rows: [name under the column, v1, v2…] */
+export function columns(el, { rows, colours, ends, h = 340, fmt, label, gap = 6 }) {
+  const w = el.clientWidth, right = ends ? 78 : R, top = Math.max(...rows.map((r) => r.slice(1).reduce((a, b) => a + b, 0))) * 1.04, bw = (w - L - right) / rows.length, y = (v) => T + (1 - v / top) * (h - T - B);
+  let s = '', lastY = Infinity;
+  for (const v of ticks(0, top)) s += `<line class="grid" x1="${L}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
+  rows.forEach(([name, ...vs], i) => {
+    let base = 0;
+    const x = L + i * bw + gap / 2;
+    vs.forEach((v, k) => {
+      const a = y(base + v), hh = y(base) - a;
+      if (hh > 0.4) s += `<rect x="${x}" y="${a}" width="${bw - gap}" height="${Math.max(0.4, hh - 1.2)}" rx="1.5" fill="${colours[k]}"/>`;
+      if (ends && i === rows.length - 1 && hh > 13 && lastY - (a + hh / 2) > 15) { lastY = a + hh / 2; s += `<text class="strong" x="${w - right + 8}" y="${lastY + 4}">${ends[k]}</text>`; }
+      base += v;
+    });
+    if (name) s += `<text x="${x + (bw - gap) / 2}" y="${h - 6}" text-anchor="middle">${name}</text>`;
+  });
+  el.setAttribute('role', 'img'); el.setAttribute('aria-label', label);
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}">${s}</svg>`;
 }
 
 /** Upright bars. items: [{ value, colour, name }] */

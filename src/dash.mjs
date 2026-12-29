@@ -46,6 +46,42 @@ export function yearSummary({ rows }) {
   };
 }
 
+const ukDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' });
+const LOW = ['wind', 'solar', 'hydro', 'nuclear', 'biomass'];
+
+/** One stretch of whole days: what supplied it, how clean it was, what it cost. Null if much of it is missing. */
+function stretch(days, prices, costs) {
+  const rows = days.flatMap(([, r]) => r);
+  if (!days.length || rows.length < days.length * 43) return null;
+  const mw = SOURCES.map((_, i) => sum(rows.map((r) => bySource(r)[i])) / rows.length), all = sum(mw) || 1;
+  const best = (name) => { const { f, better } = RECORDS.find((r) => r.name === name); return rows.reduce((m, r) => { const v = f(r); return v !== null && (!m || better(v, m.value)) ? { value: v, at: r[0] } : m; }, null); };
+  const grams = rows.map((r) => r[col.CARBON_INTENSITY]).filter((x) => x !== null && x !== undefined);
+  // A price average with days missing would mislead, so leave it out.
+  const p = days.every(([d]) => prices[d]?.length) ? days.flatMap(([d]) => prices[d]) : [], paid = days.filter(([d]) => costs.has(d));
+  return {
+    days: days.map(([d, r]) => [d, ...mean(r.map(bySource))]),
+    mw: mw.map(Math.round), shares: mw.map((x) => x / all), gwh: Math.round(sum(rows.map((r) => sum(bySource(r)))) / 2000),
+    lowCarbon: sum(LOW.map((s) => mw[at(s)])) / all, carbon: grams.length ? Math.round(sum(grams) / grams.length) : null,
+    windiest: best('Most wind'), cleanest: best('Cleanest half hour'), sunniest: best('Most solar'), leastGas: best('Least gas'),
+    price: p.length ? { mean: sum(p.map((x) => x[1])) / p.length, low: p.reduce((a, b) => (b[1] < a[1] ? b : a)), high: p.reduce((a, b) => (b[1] > a[1] ? b : a)), belowZero: p.filter((x) => x[1] < 0).length } : null,
+    cost: paid.length >= days.length * 0.9 ? { total: sum(paid.map(([d]) => costs.get(d))), days: paid.length } : null,
+  };
+}
+
+/** The last 7 and 30 whole days, UK time, each with the same length of time before it. */
+export function periods({ year, day, prices = {}, costs = [] }) {
+  const byTime = new Map([...(year ?? []), ...(day ?? [])].map((r) => [r[0], r]));
+  const last = Math.max(...byTime.keys()), recent = [...byTime.values()].filter((r) => r[0] > last - 63 * DAY).sort((a, b) => a[0] - b[0]);
+  const days = [...groupBy(recent, (r) => ukDay.format(r[0]))];
+  // The newest day is usually still filling in. 46 half hours is a whole day when the clocks go forward.
+  while (days.length && days.at(-1)[1].length < 46) days.pop();
+  if (!days.length) return null;
+  const cost = new Map(costs.map((c) => [c[0], c[1]]));
+  const take = (n) => { const now = days.slice(-n); return now.length === n ? { ...stretch(now, prices, cost), before: days.length >= 2 * n ? stretch(days.slice(-2 * n, -n), prices, cost) : null } : null; };
+  const ok = (p) => (p?.mw ? p : null);
+  return { to: days.at(-1)[0], sources: SOURCES, week: ok(take(7)), month: ok(take(30)) };
+}
+
 export function dashboard(store, now = Date.now()) {
   const d = store.data, h = store.history;
   const pick = (name, f) => (d[name] ? { at: d[name].at, ...f(d[name]) } : null);
@@ -68,6 +104,7 @@ export function dashboard(store, now = Date.now()) {
     costs: pick('constraintCosts', (x) => ({ days: x.days })),
     capacity: Object.fromEntries(Object.entries(INTERCONNECTORS).map(([k, c]) => [k, c.capacity])),
     year: store.year ?? null,
+    periods: d.mixYear ? periods({ year: d.mixYear.rows, day: d.mixDay?.rows, prices: h?.prices, costs: d.constraintCosts?.days }) : null,
     prices: allPrices.length ? {
       recent: allPrices.filter((p) => p[0] > now - DAY),
       days: priceDays.map(([k, p]) => { const v = p.map((x) => x[1]); return [k, Math.min(...v), +(sum(v) / v.length).toFixed(1), Math.max(...v)]; }),
