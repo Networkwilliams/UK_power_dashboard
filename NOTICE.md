@@ -10,6 +10,7 @@ Fetched while running:
 - Weather data by Open-Meteo.com, CC BY 4.0.
 - Neighbouring countries: Energy-Charts.info (Fraunhofer ISE), CC BY 4.0. Day-ahead prices from Bundesnetzagentur | SMARD.de, CC BY 4.0.
 - Ireland: supported by EirGrid Group data. Balancing price and station schedules from SEMO.
+- Streets, buildings and place names: OpenFreeMap © OpenMapTiles, data from OpenStreetMap contributors.
 - Region borders: distribution licence areas, supported by National Energy System Operator Open Data.
 - Postcode areas: postcodes.io. Contains OS data © Crown copyright and database right, Royal Mail data © Royal Mail copyright and database right, and National Statistics data © Crown copyright and database right.
 - Solar farms: Renewable Energy Planning Database, Department for Energy Security and Net Zero. Contains public sector information licensed under the Open Government Licence v3.0.

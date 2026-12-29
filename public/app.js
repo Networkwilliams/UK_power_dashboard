@@ -3,6 +3,7 @@ import { icon, addIcons } from '/icons.js';
 import { carbon, gradient } from '/ramp.js';
 import { CORNERS, skyImage, solarFarms } from '/sky.js';
 import { setupAlerts } from '/alerts.js';
+import { setupDetail, googleMaps } from '/detail.js';
 import { setupReplay } from '/replay.js';
 import { setupStation, setupArea } from '/places.js';
 
@@ -33,7 +34,7 @@ const small = matchMedia('(max-width: 760px)');
 const map = new maplibregl.Map({
   container: 'map',
   hash: 'view', // links look like #view=zoom/lat/lng
-  center: small.matches ? [-3, 54.6] : [-2.2, 54.9], zoom: small.matches ? 4.3 : 5.15, minZoom: 3.8, maxZoom: 12, dragRotate: false,
+  center: small.matches ? [-3, 54.6] : [-2.2, 54.9], zoom: small.matches ? 4.3 : 5.15, minZoom: 3.8, maxZoom: 16, dragRotate: false,
   attributionControl: false,
   style: {
     version: 8,
@@ -59,7 +60,7 @@ const map = new maplibregl.Map({
       { id: 'surf', type: 'line', source: 'land', paint: { 'line-color': '#4fb4cf', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-blur': ['interpolate', ['linear'], ['zoom'], 5, 5, 9, 14], 'line-opacity': 0.34 } },
       { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': ['match', ['get', 'iso'], 'GBR', '#131d29', '#0e161f'] } },
       { id: 'sky', type: 'raster', source: 'sky', paint: { 'raster-fade-duration': 0, 'raster-opacity': 0.9 } },
-      { id: 'carbon', type: 'fill', source: 'regions', layout: { visibility: 'none' }, paint: { 'fill-color': ['to-color', ['feature-state', 'colour'], 'rgba(0,0,0,0)'], 'fill-opacity': 0.8 } },
+      { id: 'carbon', type: 'fill', source: 'regions', layout: { visibility: 'none' }, paint: { 'fill-color': ['to-color', ['feature-state', 'colour'], 'rgba(0,0,0,0)'], 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0.8, 11, 0.3] } },
       { id: 'carbon-edge', type: 'line', source: 'regions', layout: { visibility: 'none' }, paint: { 'line-color': '#0a1320', 'line-width': 1.4 } },
       { id: 'coast', type: 'line', source: 'land', paint: { 'line-color': ['match', ['get', 'iso'], 'GBR', '#5f93ab', '#33566a'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 10, 1.4] } },
       { id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4d6880', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 1.3], 'line-opacity': ['match', ['get', 'kv'], 400, 0.7, 0.45] } },
@@ -85,6 +86,13 @@ pad();
 small.addEventListener('change', pad);
 map.touchZoomRotate.disableRotation();
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+// Opens whatever the map is showing in Google Maps, as satellite pictures.
+const outside = Object.assign(document.createElement('a'), { target: '_blank', rel: 'noopener', className: 'outside', textContent: 'Satellite', title: 'Open this view in Google Maps' });
+outside.setAttribute('aria-label', 'Open this view in Google Maps satellite');
+// Google counts zoom from tiles half the size, so it is one step further on.
+const aim = () => { const c = map.getCenter(); outside.href = googleMaps(c.lat, c.lng, map.getZoom() + 1); };
+map.on('moveend', aim); aim();
+map.addControl({ onAdd: () => { const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group'; d.append(outside); return d; }, onRemove() {} }, 'top-right');
 map.addControl(new maplibregl.AttributionControl({ compact: true }));
 
 const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '300px' });
@@ -129,8 +137,10 @@ map.on('click', (e) => {
 
 /* ---------- layer switches ---------- */
 const shown = (name) => document.querySelector(`[data-layer="${name}"]`).checked;
+let detail = null;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
+  if (layer === 'detail') detail?.set(e.target.checked);
   const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
   if (layer === 'carbon') $('carbon-key').hidden = !e.target.checked || wall;
   for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
@@ -189,6 +199,7 @@ function project() {
 const pick = (mix, u) => { let s = 0; for (const [f, v] of mix) if (u < (s += v)) return f; return mix[0]?.[0] ?? 'other'; };
 function drawFlow(time) {
   ctx.globalCompositeOperation = 'lighter';
+  const w = canvas.clientWidth, h = canvas.clientHeight;
   for (const p of paths) {
     if (p.len < 3) continue;
     const shift = (time * p.speed) / p.gap + p.seed;
@@ -198,6 +209,7 @@ function drawFlow(time) {
       while (p.at[k] < d) k++;
       const u = (d - p.at[k - 1]) / (p.at[k] - p.at[k - 1] || 1), [a, b] = [p.pts[k - 1], p.pts[k]];
       const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u;
+      if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
       ctx.drawImage(LIGHT[pick(p.mix, (((n * 0.618034 + p.seed) % 1) + 1) % 1)] ?? LIGHT.other, x - p.size, y - p.size, p.size * 2, p.size * 2);
     }
   }
@@ -410,6 +422,8 @@ async function refresh() {
 map.on('styleimagemissing', () => {}); // badges arrive a moment after the map does
 map.on('load', async () => {
   resize();
+  detail = setupDetail(map);
+  if (!shown('detail')) detail.set(false);
   const [towns, solar] = await Promise.all([getJson('/data/towns.json'), getJson('/api/farms')]);
   farms = solar.farms;
   $('farms-note').textContent = `There are ${farms.length} on the map, from the ${solar.release} list.`;

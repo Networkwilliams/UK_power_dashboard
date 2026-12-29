@@ -37,6 +37,8 @@ The first start also downloads the transmission lines from OpenStreetMap, which 
 - **Replay a past day.** Pick a date and drag the slider, or press Play. The first time a day is opened it takes a minute or so to download; the last 40 are kept in `cache/replay/`. A link such as `/?replay=2026-12-28` opens a day directly. Replays cover Great Britain only.
 - **Your area.** Type a postcode, or just its first half, for the region's carbon intensity and mix, the nearest stations and any power cuts nearby. Only the first half ever leaves your browser.
 - **Station pages.** Click a station for its last 24 hours against its plan, and how often it was turned down in the past week.
+- **Streets.** Zoom in for towns, roads, buildings and place names, from OpenFreeMap. Your browser asks OpenFreeMap for these directly, and only once you zoom in. Untick Streets to stop it. Power lines are simplified, so close up they can sit up to about 200 metres from the real route.
+- **Satellite.** Opens the same view in Google Maps. Each station's page has a link too. Google's own pictures are not shown inside this map, because its terms do not allow them alongside a map from another source.
 - **Carbon.** Shades each region from clean to dirty.
 - **Day and night.** Moves the shadow across the map. Solar farms of 5 MW and up brighten with the sun. The list updates itself when the government publishes a new one each quarter.
 - **Irish power stations**, with their running schedule for the next few hours.
@@ -153,6 +155,7 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 | Power cuts | National Grid, UK Power Networks, Northern Powergrid, SSEN | 5 min | Measured |
 | Lines and substations | OpenStreetMap via Overpass | Once | Mapped |
 | Past days | Elexon `PN`, `BOALF`, `FUELHH`; Carbon Intensity API; Open-Meteo | When opened | Mixed |
+| Streets, buildings and place names | OpenFreeMap (OpenStreetMap) | When zoomed in | Mapped |
 | Region borders | NESO distribution licence areas | Once | Mapped |
 | Postcode areas | postcodes.io | When searched | Reference |
 | Solar farms | REPD, from gov.uk | Weekly | Mapped |

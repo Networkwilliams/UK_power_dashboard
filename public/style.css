@@ -64,7 +64,7 @@ body:not(.wall) #pop { top: 66px; left: calc(372px + (100vw - 372px) / 2); }
 #replay-slider { flex: 1; min-width: 160px; accent-color: var(--accent); height: 26px; }
 #replay-close { margin-left: auto; }
 #replay.busy #replay-play, #replay.busy #replay-slider { opacity: 0.4; pointer-events: none; }
-#station { position: fixed; top: 66px; right: 58px; width: 350px; max-height: calc(100vh - 180px); overflow-y: auto; padding: 16px 18px; background: #080e18; border: 1px solid #35506a; border-top: 3px solid var(--c); border-radius: 8px; }
+#station { position: fixed; top: 66px; right: 96px; width: 350px; max-height: calc(100vh - 180px); overflow-y: auto; padding: 16px 18px; background: #080e18; border: 1px solid #35506a; border-top: 3px solid var(--c); border-radius: 8px; }
 #station h2 { margin: 0 34px 2px 0; font-size: 20px; }
 #station h3 { margin: 12px 0 6px; font-size: 14.5px; font-weight: 600; }
 #station p { margin: 0; }
@@ -105,6 +105,11 @@ body:not(.wall) #pop { top: 66px; left: calc(372px + (100vw - 372px) / 2); }
 #layers label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 #layers input { accent-color: var(--accent); margin: 0; }
 .sea-name { font: italic 13px Georgia, 'Times New Roman', serif; color: #5d8aa6; text-align: center; pointer-events: none; white-space: pre; line-height: 1.25; }
+.close-in .town, .close-in .sea-name { display: none; }
+.maplibregl-ctrl-group a.outside { display: block; padding: 6px 9px; font-size: 13px; color: var(--ink); text-decoration: none; }
+.maplibregl-ctrl-group a.outside:hover { text-decoration: underline; }
+#station-map { margin-top: 10px !important; }
+#station-map a { color: var(--accent); }
 .town { font-size: 12.5px; color: #b9c8d4; text-shadow: 0 0 3px var(--sea), 0 0 3px var(--sea), 0 0 5px var(--sea); pointer-events: none; white-space: nowrap; }
 .maplibregl-popup-content { padding: 11px 14px; border-radius: 6px; font: inherit; color: var(--ink); background: var(--paper); }
 .maplibregl-popup-content b { display: block; font-size: 16px; }

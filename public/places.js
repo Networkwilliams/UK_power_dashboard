@@ -1,6 +1,7 @@
 // The two "tell me about this" panels: one power station, and your own area.
 import { lines, clock, dayName, esc } from '/charts.js';
 import { icon } from '/icons.js';
+import { googleMaps } from '/detail.js';
 
 const $ = (id) => document.getElementById(id);
 const n0 = (v) => Math.round(v).toLocaleString('en-GB');
@@ -29,6 +30,7 @@ export function setupStation({ fuels, colours, replay }) {
     $('station').style.setProperty('--c', colours[s.fuel]);
     $('station-name').textContent = s.name;
     $('station-fuel').innerHTML = `${icon(s.fuel)}${fuels[s.fuel]}, ${power(s.mw)} ${s.past ? 'then' : 'now'}`;
+    $('station-map').firstElementChild.href = googleMaps(s.lat, s.lon, 16);
     $('station-chart').innerHTML = ''; $('station-note').textContent = ''; $('station-title').textContent = '';
     facts([]);
     if (s.past) {
