@@ -1,0 +1,6 @@
+line-length = 200
+[lint]
+# S is the security set, the same checks as Bandit.
+select = ["E", "F", "W", "I", "B", "S", "UP"]
+# One-off data builders: asserts guard the data, and short names and lambdas keep them readable.
+ignore = ["E501", "E402", "E731", "E741", "S101"]

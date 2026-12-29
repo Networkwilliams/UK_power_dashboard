@@ -1,4 +1,8 @@
 node_modules
 cache
 .git
+.github
 test
+docs
+.env*
+*.log

@@ -1,0 +1,6 @@
+# Used by GitHub Actions and by `checkov` on your own computer.
+directory: [.]
+skip-path: [node_modules, cache]
+compact: true
+quiet: true
+soft-fail: false

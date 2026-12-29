@@ -143,10 +143,9 @@ export function heat(el, { rows, colour, h = 230, read, label }) {
   ['00:00', '06:00', '12:00', '18:00'].forEach((t, i) => g.fillText(t, L - 8, 4 + i * 12 * ch + 11));
   g.textAlign = 'left';
   rows.forEach(([day], i) => { if (day.endsWith('-01') && (w > 560 || +day.slice(5, 7) % 3 === 1) && L + i * cw < w - 24) g.fillText(new Date(day).toLocaleDateString('en-GB', { month: 'short' }), L + i * cw, h - 5); });
-  let at = [0, 0];
   readable(el, {
     count: rows.length * 48, label,
-    find: (px, py) => { const i = Math.floor((px - L) / cw), k = Math.floor((py - 4) / ch); if (i < 0 || i >= rows.length || k < 0 || k > 47) return null; at = [i, k]; return i * 48 + k; },
+    find: (px, py) => { const i = Math.floor((px - L) / cw), k = Math.floor((py - 4) / ch); if (i < 0 || i >= rows.length || k < 0 || k > 47) return null; return i * 48 + k; },
     at: (n) => { const i = Math.floor(n / 48), k = n % 48; return { x: L + (i + 0.5) * cw, html: read(rows[i], k) }; },
   });
 }

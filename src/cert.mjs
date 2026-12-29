@@ -22,6 +22,8 @@ export function tlsSettings(env, dir) {
   }
   if (!domain) throw new Error('TLS_PORT needs TLS_DOMAIN as well');
   const name = domain.trim().toLowerCase();
+  // Each label is at most 63 characters and the whole name 253, so this cannot run away.
+  // eslint-disable-next-line security/detect-unsafe-regex
   if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(name)) throw new Error('TLS_DOMAIN should be just a name, like grid.example.com');
   if (!token) throw new Error('TLS_DOMAIN needs CLOUDFLARE_API_TOKEN as well');
   return { port, domain: name, token: token.trim(), email: env.TLS_EMAIL?.trim() || undefined, directory: env.ACME_DIRECTORY || undefined, dir };

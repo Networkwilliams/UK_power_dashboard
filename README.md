@@ -20,7 +20,14 @@ npm run check     # ask every feed once and print what came back
 npm start         # http://localhost:8050
 ```
 
-Or with Docker: `docker compose up -d --build`
+Or with Docker, using the image built from `main`:
+
+```
+docker compose pull
+docker compose up -d
+```
+
+To build it from this folder instead, use `docker compose up -d --build`.
 
 The dashboard fills in as it runs. Most of it appears within a minute, neighbouring countries take a few minutes, and the first year of prices takes about 20 minutes because Elexon serves one day at a time. It is saved in `cache/history.json`, so that happens once.
 
@@ -69,6 +76,23 @@ Records use NESO's figures, which arrive about two hours late. Price records sta
 3. Run `npm run test-alert`, then restart the server.
 
 Past-year records arrive without a sound. `ALERTS` picks which kinds reach the phone. These alerts are for interest: do not rely on them for safety.
+
+## Checks and deployment
+
+GitHub Actions runs these on every branch and pull request:
+
+| Check | What it looks at |
+| --- | --- |
+| Lint | ESLint and Ruff, both with security rules |
+| Unit tests | On Node 22 and 24, with a minimum of 75% coverage |
+| Checkov | The Dockerfile, the workflows, and any passwords or keys left in files |
+| Secure code | CodeQL, on the app and the workflows. High or critical findings stop the run |
+| Dependencies | Known vulnerabilities in npm packages |
+| Image | Builds it, starts it locked down, opens each page, and scans it for vulnerabilities |
+
+Only a merge to `main` deploys, and only when every check has passed. Deploying means publishing a signed image to `ghcr.io/networkwilliams/uk_power_dashboard`, for Intel and ARM. It does not restart your copy: run the two Docker commands above for that.
+
+Before you push: `npm run lint` and `npm run test:coverage`. With Checkov installed, `checkov --config-file .checkov.yaml`.
 
 ## HTTPS
 
