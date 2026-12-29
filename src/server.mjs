@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { extname, join, normalize, sep } from 'node:path';
@@ -7,14 +8,32 @@ import { Store } from './store.mjs';
 import { metrics } from './metrics.mjs';
 import { refuse } from './replay.mjs';
 import { alertSettings } from './alerts.mjs';
+import { Certificate, siteUrl, tlsSettings } from './cert.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const MOUNTS = [['/vendor/', join(ROOT, 'node_modules/maplibre-gl/dist')], ['/data/', join(ROOT, 'data')], ['/', join(ROOT, 'public')]];
 
-export function createApp(store) {
+// Plain HTTP still serves this computer, health checks and Prometheus.
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i, OPEN = new Set(['/healthz', '/metrics']);
+
+/** secure.url, once set, is where plain HTTP visitors are sent. */
+export function createApp(store, secure = {}) {
+  const handler = createHandler(store);
+  return createServer((req, res) => {
+    if (secure.url && !req.socket.encrypted && !LOCAL.test(req.headers.host ?? '') && !OPEN.has(req.url.split('?')[0])) {
+      // Take only the path from the request, so it can never point at another site.
+      const { pathname, search } = new URL(`http://x${req.url.startsWith('/') ? req.url : '/'}`);
+      res.writeHead(307, { location: `${secure.url}${pathname}${search}`, 'cache-control': 'no-store', 'content-length': 0 });
+      return res.end();
+    }
+    return handler(req, res);
+  });
+}
+
+export function createHandler(store) {
   const files = new Map();
-  return createServer(async (req, res) => {
+  return async (req, res) => {
     const send = (code, type, body, cache = 'no-store') => {
       const headers = { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff', vary: 'accept-encoding' };
       let buf = Buffer.from(body);
@@ -67,7 +86,7 @@ export function createApp(store) {
       console.error(err);
       return json(500, { error: 'Something went wrong' });
     }
-  });
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -78,13 +97,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const replayDir = demo ? undefined : process.env.REPLAY_DIR ?? join(ROOT, 'cache/replay');
   const historyFile = demo ? undefined : process.env.HISTORY_FILE ?? join(ROOT, 'cache/history.json');
   const farmsFile = demo ? undefined : process.env.FARMS_FILE ?? join(ROOT, 'cache/farms.json');
+  let tls = null;
+  try { tls = demo ? null : tlsSettings(process.env, process.env.TLS_DIR ?? join(ROOT, 'cache/tls')); } catch (err) { console.error(`[https] ${err.message}. Carrying on without HTTPS`); }
+  if (tls?.domain) process.env.PUBLIC_URL ||= siteUrl(tls);
   // Sample alerts must never reach a real phone.
   const alerts = demo ? {} : { file: process.env.ALERTS_FILE ?? join(ROOT, 'cache/alerts.json'), ...alertSettings(process.env) };
   const feeds = demo ? await import('./demo.mjs') : undefined;
   const store = new Store({ gridFile, historyFile, regionsFile, replayDir, farmsFile, alerts, feeds });
   if (demo) store.alerts.list = feeds.pastAlerts(Date.now());
   store.sample = demo;
-  const app = createApp(store).listen(port, () => console.log(`gb-grid-live on http://localhost:${port}${demo ? ' (SAMPLE DATA)' : ''}`));
+  const secure = {};
+  const app = createApp(store, secure).listen(port, () => console.log(`gb-grid-live on http://localhost:${port}${demo ? ' (SAMPLE DATA)' : ''}`));
   store.start();
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { store.stop(); app.close(() => process.exit(0)); app.closeAllConnections(); });
+  let safe = null;
+  const certificate = tls && new Certificate(tls);
+  certificate?.run(async (pair) => {
+    if (safe) return safe.setSecureContext(pair);
+    const server = createSecureServer({ ...pair, minVersion: 'TLSv1.2' }, createHandler(store));
+    await new Promise((ok, no) => {
+      server.once('error', (err) => no(new Error(err.code === 'EADDRINUSE' ? `port ${tls.port} is already in use; choose another TLS_PORT` : err.code === 'EACCES' ? `not allowed to use port ${tls.port}; try TLS_PORT=8443` : err.message)));
+      server.listen(tls.port, ok);
+    });
+    safe = server;
+    if (tls.domain) secure.url = siteUrl(tls);
+    console.log(`[https] open ${tls.domain ? siteUrl(tls) : `https://localhost:${tls.port}`}`);
+  });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { store.stop(); certificate?.stop(); safe?.close(); safe?.closeAllConnections(); app.close(() => process.exit(0)); app.closeAllConnections(); });
 }

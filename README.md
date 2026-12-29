@@ -68,9 +68,31 @@ Records use NESO's figures, which arrive about two hours late. Price records sta
 
 Past-year records arrive without a sound. `ALERTS` picks which kinds reach the phone. These alerts are for interest: do not rely on them for safety.
 
+## HTTPS
+
+With a domain at Cloudflare, the server can get a free, trusted certificate from Let's Encrypt and renew it by itself. It proves the domain is yours with a temporary DNS record, so you do not need to open any ports on your router.
+
+1. In Cloudflare, add an `A` record for a name such as `grid.example.com`, pointing to the local address of the computer running this. Set it to **DNS only**.
+2. Create an API token with **Zone / Zone / Read** and **Zone / DNS / Edit**, limited to that one domain.
+3. Put these in `.env`, then restart:
+
+```
+TLS_DOMAIN=grid.example.com
+CLOUDFLARE_API_TOKEN=your-token
+TLS_PORT=443
+```
+
+The first certificate takes a minute or two. The log then shows the address to open. If something already uses port 443, leave `TLS_PORT` out to use 8443.
+
+Once HTTPS is running, other computers that open the plain address are sent to the secure one. `http://localhost:8050`, `/healthz` and `/metrics` keep working as before. Certificates and keys are kept in `cache/tls/`, which only your user can read.
+
+To use certificate files you already have, set `TLS_CERT` and `TLS_KEY` to their paths instead. The names on every public certificate are listed publicly, so choose a name you do not mind others seeing.
+
+There is no login. If you make the map reachable from the internet, anyone with the address can open it.
+
 ## Settings
 
-Put these in a `.env` file, or set them as environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `HISTORY_FILE` (`cache/history.json`), `REGIONS_FILE` (`cache/regions.json`), `REPLAY_DIR` (`cache/replay`), `FARMS_FILE` (`cache/farms.json`), `ALERTS_FILE` (`cache/alerts.json`), `NTFY_URL`, `NTFY_TOKEN`, `ALERTS`, `ALERT_AREA`, `PUBLIC_URL`, `OVERPASS_URL` (to use another OpenStreetMap query server).
+Put these in a `.env` file, or set them as environment variables: `PORT` (8050), `GRID_FILE` (`cache/grid.json`), `HISTORY_FILE` (`cache/history.json`), `REGIONS_FILE` (`cache/regions.json`), `REPLAY_DIR` (`cache/replay`), `FARMS_FILE` (`cache/farms.json`), `ALERTS_FILE` (`cache/alerts.json`), `NTFY_URL`, `NTFY_TOKEN`, `ALERTS`, `ALERT_AREA`, `PUBLIC_URL`, `TLS_DOMAIN`, `TLS_PORT` (8443), `TLS_EMAIL`, `TLS_CERT`, `TLS_KEY`, `TLS_DIR` (`cache/tls`), `CLOUDFLARE_API_TOKEN`, `ACME_DIRECTORY` (to use another certificate authority), `OVERPASS_URL` (to use another OpenStreetMap query server).
 
 ## How it works
 
@@ -85,6 +107,7 @@ Elexon, NESO, Sheffield Solar, …  →  sources.mjs   one function per feed
                                      station.mjs   one station's past week
                                      alerts.mjs    spots storms, records and faults
                                      farms.mjs     the newest list of solar farms
+                                     cert.mjs      gets and renews the HTTPS certificate
                                      regions.mjs   region borders for the carbon shading
                                      dash.mjs      shapes it all for the dashboard
                                   →  /api/snapshot →  the map, once a minute

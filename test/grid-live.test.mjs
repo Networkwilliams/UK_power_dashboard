@@ -379,3 +379,46 @@ test('the solar farm list is read from the planning database', async () => {
   await assert.rejects(downloadFarms({ get }), /only 1/, 'a broken file never replaces a good list');
 });
 
+/* ---------- HTTPS ---------- */
+test('HTTPS settings are checked before anything starts', async () => {
+  const { tlsSettings, siteUrl } = await import('../src/cert.mjs');
+  assert.equal(tlsSettings({}, 'd'), null);
+  const s = tlsSettings({ TLS_DOMAIN: ' Grid.Example.com ', CLOUDFLARE_API_TOKEN: 't', TLS_PORT: '443' }, 'd');
+  assert.equal(siteUrl(s), 'https://grid.example.com');
+  assert.equal(siteUrl({ ...s, port: 8443 }), 'https://grid.example.com:8443');
+  assert.throws(() => tlsSettings({ TLS_DOMAIN: 'grid.example.com' }, 'd'), /CLOUDFLARE_API_TOKEN/);
+  assert.throws(() => tlsSettings({ TLS_DOMAIN: 'https://grid.example.com', CLOUDFLARE_API_TOKEN: 't' }, 'd'), /just a name/);
+  assert.throws(() => tlsSettings({ TLS_CERT: 'a' }, 'd'), /both/);
+});
+
+test('the Cloudflare helper finds the right zone and explains a refusal', async () => {
+  const { cloudflare } = await import('../src/cert.mjs');
+  const seen = [];
+  const dns = cloudflare('tok', { fetchImpl: async (url, o) => {
+    seen.push([o.method, url.replace(/.*v4/, ''), o.headers.authorization]);
+    return { ok: true, json: async () => ({ success: true, result: url.includes('name=') ? (url.endsWith('=example.co.uk') ? [{ id: 'z', name: 'example.co.uk' }] : []) : { id: 'r1' } }) };
+  } });
+  const zone = await dns.zone('grid.example.co.uk');
+  assert.deepEqual([zone.id, await dns.add(zone, '_acme-challenge.grid.example.co.uk', 'abc')], ['z', 'r1']);
+  await dns.remove(zone, 'r1');
+  assert.deepEqual(seen.at(-1), ['DELETE', '/zones/z/dns_records/r1', 'Bearer tok']);
+  await assert.rejects(dns.zone('grid.other.org'), /Zone Read and DNS Edit/);
+  const bad = cloudflare('tok', { fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ success: false, errors: [{ message: 'Invalid API Token' }] }) }) });
+  await assert.rejects(bad.zone('grid.example.co.uk'), /Invalid API Token/);
+});
+
+test('plain HTTP sends other computers to HTTPS, but not this one, health checks or Prometheus', async (t) => {
+  const { request } = await import('node:http');
+  const secure = {}, app = createApp(new Store({ log: { warn() {}, info() {} } }), secure).listen(0);
+  t.after(() => app.close());
+  await new Promise((r) => app.once('listening', r));
+  const ask = (path, host) => new Promise((ok) => request({ port: app.address().port, path, headers: { host }, agent: false }, (r) => { r.resume(); ok([r.statusCode, r.headers.location]); }).end());
+  assert.deepEqual(await ask('/healthz', 'mac.local:8050'), [200, undefined]);
+  assert.equal((await ask('/dash', 'mac.local:8050'))[0], 200, 'no redirect until there is a certificate');
+  secure.url = 'https://grid.example.com';
+  assert.deepEqual(await ask('/?replay=2026-12-01', 'mac.local:8050'), [307, 'https://grid.example.com/?replay=2026-12-01']);
+  assert.deepEqual(await ask('//evil.example/x', 'mac.local'), [307, 'https://grid.example.com//evil.example/x']);
+  assert.equal((await ask('/dash', 'localhost:8050'))[0], 200);
+  assert.equal((await ask('/metrics', 'mac.local:8050'))[0], 200);
+});
+
