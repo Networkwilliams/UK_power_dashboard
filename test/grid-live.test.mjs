@@ -67,14 +67,25 @@ test('every big North Sea wind farm is on the map, working or not', () => {
   assert.equal(get('Dogger Bank B').mw, 160);
   assert.deepEqual([get('Sofia').mw, get('Sofia').capacity], [0, 1400]);
   assert.equal(get('Scroby Sands').unmetered, true);
-  assert.equal(stations.filter((s) => s.name.startsWith('Hornsea')).length, 2);
+  assert.deepEqual(stations.map((s) => s.name).filter((n) => n.startsWith('Hornsea')).sort(), ['Hornsea 1', 'Hornsea 2', 'Hornsea 3']);
   assert.equal(unplaced.length, 0);
 });
 
 test('a newer planning list places units the bundled one does not know', () => {
-  const reg = [{ id: 'TEBWB-1', name: 'Tebworth BESS Power Park', fuel: 'OTHER', type: 'E', capacity: 49 }];
-  assert.equal(buildIndex(reg).find('TEBWB-1').station, null);
-  assert.equal(buildIndex(reg, undefined, undefined, undefined, [['Tebworth Battery Storage', 'BATTERY', -0.55, 51.93]]).find('TEBWB-1').station.lon, -0.55);
+  const reg = [{ id: 'SHILB-1', name: 'Shilton Lane BESS', fuel: 'OTHER', type: 'E', capacity: 49 }];
+  assert.equal(buildIndex(reg).find('SHILB-1').station, null);
+  assert.equal(buildIndex(reg, undefined, undefined, undefined, [['Shilton Lane Battery Storage', 'BATTERY', -4.1, 55.88]]).find('SHILB-1').station.lon, -4.1);
+});
+
+test('big batteries and peaking plants are placed, closed stations are not, and gaps are listed', () => {
+  const u = (id, name, fuel, capacity = 100) => ({ id, name, fuel, type: 'T', capacity });
+  const idx = buildIndex([u('COALB-3', 'COALBURN1 BMU-3', 'OTHER'), u('HAMHB-2', 'T_HAMHB-2', 'OTHER'), u('THUPG-1', 'T_THUPG-1', 'OTHER'), u('BURGH-1', 'Burghfield Power Station', null), u('NEWBY-1', 'Newby', 'OTHER'), u('TINY-1', 'Tiny', null, 5)]);
+  assert.deepEqual(['COALB-3', 'HAMHB-2', 'THUPG-1', 'BURGH-1'].map((id) => [idx.find(id).station.name, idx.find(id).fuel]),
+    [['Coalburn 1 battery', 'BATTERY'], ['Hams Hall battery', 'BATTERY'], ['Thurrock flexible generation', 'RECIPROCATING'], ['Burghfield', 'RECIPROCATING']]);
+  assert.deepEqual(idx.gaps.map((g) => g.id), ['NEWBY-1']);
+  const { stations } = stationOutput(new Map([['HINB-7', { plan: 0, mw: 0 }], ['COALB-3', { plan: -90, mw: -90 }]]), idx);
+  assert.equal(stations.some((s) => s.name === 'Hinkley Point B'), false);
+  assert.equal(stations.find((s) => s.name === 'Coalburn 1 battery').mw, -90);
 });
 
 test('two parallel routes share 1,000 MW as 600 and 400', () => {

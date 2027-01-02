@@ -51,6 +51,7 @@ export function createHandler(store) {
       if (path === '/api/snapshot') return json(200, store.snapshot());
       if (path === '/api/dash') return json(200, store.dash());
       if (path === '/api/status') return json(200, store.status());
+      if (path === '/api/gaps') return json(200, { note: 'Generators of 30 MW and up with no place on the map yet', units: store.index.gaps });
       if (path === '/api/grid') return store.grid ? json(200, store.grid) : json(503, { error: store.gridError ?? 'The grid is still downloading' });
       if (path === '/api/regions') return store.regions ? json(200, store.regions) : json(503, { error: store.regionsError ?? 'The region borders are still downloading' });
       if (path === '/api/farms') return json(200, { release: store.farms.release, farms: store.farms.farms });

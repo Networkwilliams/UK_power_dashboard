@@ -205,6 +205,7 @@ Check each source's terms before you publish a public site. In particular, Open-
 - `GET /api/snapshot`: everything the map shows
 - `GET /api/dash`: everything the dashboard shows
 - `GET /api/status`: the age and state of each feed
+- `GET /api/gaps`: generators of 30 MW and up that have no place on the map yet. Add them to `data/manual.json`
 - `GET /api/grid`: the network of lines and substations
 - `GET /api/regions`: region borders
 - `GET /api/replay/2026-12-28`: a past day; answers 202 with its progress while it downloads
