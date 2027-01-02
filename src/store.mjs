@@ -79,7 +79,7 @@ export class Store {
     try {
       this.data[name] = await this.fetchers[name](Date.now());
       state.ok = true; state.error = null;
-      if (name === 'register') this.index = buildIndex(this.data.register.units);
+      if (name === 'register') this.reindex();
       if (name === 'mixYear') this.year = yearSummary(this.data.mixYear);
       this.cache = null; this.dashCache = null;
     } catch (err) {
@@ -88,6 +88,9 @@ export class Store {
       this.log.warn(`[${name}] ${err.message}`);
     }
   }
+
+  /** Rebuilt when the register or the planning list changes. */
+  reindex() { this.index = buildIndex(this.data.register?.units, undefined, undefined, undefined, this.farms.sites); this.cache = null; }
 
   async start() {
     const loop = (name, every) => {
@@ -169,14 +172,14 @@ export class Store {
   async loadFarms() {
     if (!this.farmsFile) return;
     try {
-      if (existsSync(this.farmsFile)) { const f = JSON.parse(readFileSync(this.farmsFile)); if (f.farms?.length) this.farms = f; }
+      if (existsSync(this.farmsFile)) { const f = JSON.parse(readFileSync(this.farmsFile)); if (f.farms?.length) { this.farms = f; this.reindex(); } }
     } catch (err) { this.log.warn(`[farms] ${err.message}`); }
     let wait = 7 * 24 * 60 * MIN;
     try {
-      const f = await downloadFarms({ have: this.farms.url });
+      const f = await downloadFarms({ have: this.farms.sites && this.farms.url });
       this.farmsError = null;
       if (f) {
-        this.farms = f;
+        this.farms = f; this.reindex();
         await mkdir(dirname(this.farmsFile), { recursive: true });
         await writeFile(`${this.farmsFile}.tmp`, JSON.stringify(f));
         await rename(`${this.farmsFile}.tmp`, this.farmsFile);

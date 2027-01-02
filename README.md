@@ -44,6 +44,7 @@ The first start also downloads the transmission lines from OpenStreetMap, which 
 - **Replay a past day.** Pick a date and drag the slider, or press Play. The first time a day is opened it takes a minute or so to download; the last 40 are kept in `cache/replay/`. A link such as `/?replay=2026-12-28` opens a day directly. Replays cover Great Britain only.
 - **Your area.** Type a postcode, or just its first half, for the region's carbon intensity and mix, the nearest stations and any power cuts nearby. Only the first half ever leaves your browser.
 - **Station pages.** Click a station for its last 24 hours against its plan, and how often it was turned down in the past week.
+- **Quiet stations.** Stations that are not generating stay on the map as faded badges, along with offshore wind farms still being switched on and the older ones that publish no figure of their own.
 - **Cities.** A light bulb on each of 50 towns and cities shows about how much electricity it is using. Click one, or pick it from the list in the panel, for its share of Britain, the split between homes and business, and the power reaching its region. It works in replays too. These are estimates: see below.
 - **Streets.** Zoom in for towns, roads, buildings and place names, from OpenFreeMap. Your browser asks OpenFreeMap for these directly, and only once you zoom in. Untick Streets to stop it. Power lines are simplified, so close up they can sit up to about 200 metres from the real route.
 - **Satellite.** Opens the same view in Google Maps. Each station's page has a link too. Google's own pictures are not shown inside this map, because its terms do not allow them alongside a map from another source.
@@ -151,7 +152,7 @@ Upstream APIs are polled by the server only, so ten open browsers cost the same 
 
 **Irish stations.** These are the market's schedule, not a meter. Their positions are approximate: some come from an open database, and others were placed by hand.
 
-**Solar farms.** Nobody publishes output for each one. National solar output is shared out by each farm's size and the height of the sun there, so local cloud is ignored. The server downloads the newest quarterly list and keeps it in `cache/farms.json`. Until that works, it uses a bundled list from June 2021.
+**Solar farms.** Nobody publishes output for each one. National solar output is shared out by each farm's size and the height of the sun there, so local cloud is ignored. The server downloads the newest quarterly list and keeps it in `cache/farms.json`. The same list places new wind farms, batteries and biomass plants, when their names match. Until that works, it uses a bundled list from June 2021.
 
 **Cities.** Nobody publishes a city's use live. Each council area's share of Britain's metered use last year is taken from Britain's demand now. That assumes every area rises and falls through the day as Britain does, which is less true of places with a lot of industry or data centres, such as Slough. Council areas can be smaller or larger than the city: London is all 33 boroughs, and Bath includes North East Somerset.
 

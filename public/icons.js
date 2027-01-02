@@ -36,6 +36,13 @@ export async function addIcons(map, colours, bg, { pace, still }) {
     c.drawImage(await raster(badge(f, colours[f], bg)), 0, 0);
     map.addImage(`icon-${f}`, c.getImageData(0, 0, SIZE, SIZE), { pixelRatio: 2 });
   }));
+  // The same badges, faded, for stations that are not generating. No turning blades here.
+  await Promise.all(Object.keys(GLYPHS).map(async (f) => {
+    const c = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }).getContext('2d');
+    c.globalAlpha = 0.5;
+    c.drawImage(await raster(badge(f, colours[f], bg)), 0, 0);
+    map.addImage(`off-${f}`, c.getImageData(0, 0, SIZE, SIZE), { pixelRatio: 2 });
+  }));
   const [mast, blades] = GLYPHS.wind.split('<g class="blades">');
   const part = (inner, bare) => raster(badge('wind', colours.wind, bg, bare).replace(GLYPHS.wind, inner));
   const [base, rotor] = await Promise.all([part(mast), part(blades.replace(/<\/g>$/, ''), 'bare')]);

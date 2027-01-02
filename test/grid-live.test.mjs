@@ -57,6 +57,26 @@ test('units join stations by id, by prefix, then by an exact name', () => {
   assert.equal(out.unplaced[0].mw, 15);
 });
 
+test('every big North Sea wind farm is on the map, working or not', () => {
+  const reg = [['DBBWO-1', 'Dogger Bank B Offshore WF 1'], ['DBBWO-4', 'Dogger Bank B Offshore WF 4'], ['EACWO-1', 'T_EACWO-1'], ['INCWO-1', 'T_INCWO-1'], ['HOWAO-2', 'HORNSEA_1B'], ['HOWBO-2', 'HORNSEA_WF_2B'], ['SOFWO-22', 'Sofia'], ['BENBW-1', 'Benbrack WF']]
+    .map(([id, name]) => ({ id, name, fuel: 'WIND', type: 'T', capacity: 300 }));
+  const idx = buildIndex(reg), at = (id) => idx.find(id).station.name;
+  assert.deepEqual(['DBBWO-4', 'EACWO-1', 'INCWO-1', 'HOWAO-2', 'HOWBO-2', 'SOFWO-22', 'BENBW-1'].map(at), ['Dogger Bank B', 'East Anglia Three', 'Inch Cape', 'Hornsea 1', 'Hornsea 2', 'Sofia', 'Benbrack']);
+  const { stations, unplaced } = stationOutput(new Map([['DBBWO-1', { plan: 126, mw: 126 }], ['DBBWO-4', { plan: 34, mw: 34 }]]), idx);
+  const get = (n) => stations.find((s) => s.name === n);
+  assert.equal(get('Dogger Bank B').mw, 160);
+  assert.deepEqual([get('Sofia').mw, get('Sofia').capacity], [0, 1400]);
+  assert.equal(get('Scroby Sands').unmetered, true);
+  assert.equal(stations.filter((s) => s.name.startsWith('Hornsea')).length, 2);
+  assert.equal(unplaced.length, 0);
+});
+
+test('a newer planning list places units the bundled one does not know', () => {
+  const reg = [{ id: 'TEBWB-1', name: 'Tebworth BESS Power Park', fuel: 'OTHER', type: 'E', capacity: 49 }];
+  assert.equal(buildIndex(reg).find('TEBWB-1').station, null);
+  assert.equal(buildIndex(reg, undefined, undefined, undefined, [['Tebworth Battery Storage', 'BATTERY', -0.55, 51.93]]).find('TEBWB-1').station.lon, -0.55);
+});
+
 test('two parallel routes share 1,000 MW as 600 and 400', () => {
   const grid = { nodes: [[0, 52], [1, 52]], edges: [{ a: 0, b: 1, kv: 400, km: 200, path: [] }, { a: 1, b: 0, kv: 400, km: 300, path: [] }] };
   const { lines } = powerFlow(prepare(grid), [{ lon: 0, lat: 52, mw: 600, fuel: 'wind' }, { lon: 0, lat: 52, mw: 400, fuel: 'gas' }], [{ lon: 1, lat: 52, pop: 1 }]);
@@ -369,11 +389,12 @@ test('Met Office warnings are read, with one entry for a warning in several regi
 });
 
 test('the solar farm list is read from the planning database', async () => {
-  const { toFarms, downloadFarms } = await import('../src/farms.mjs');
+  const { toFarms, toSites, downloadFarms } = await import('../src/farms.mjs');
   const csv = '\ufeffSite Name,Technology Type,Installed Capacity (MWelec),Development Status (short),Country,X-coordinate,Y-coordinate\r\n'
     + '"Big ""Sun"" Farm,\nphase 2",Solar Photovoltaics,49.9,Operational,England,361441,\t182991\r\nTiny,Solar Photovoltaics,1,Operational,England,361441,182991\r\n'
     + 'Planned,Solar Photovoltaics,50,Awaiting Construction,England,361441,182991\r\nBlowy,Wind Onshore,50,Operational,England,361441,182991\r\nNo place,Solar Photovoltaics,50,Operational,England,,\r\n';
   assert.deepEqual(toFarms(csv), [['Big "Sun" Farm, phase 2', -2.557, 51.544, 49.9]]);
+  assert.deepEqual(toSites(csv).map((s) => s.slice(0, 2)), [['Big "Sun" Farm, phase 2', 'SOLAR'], ['Blowy', 'WIND']]);
   const page = { details: { attachments: [{ title: 'Renewable Energy Planning Database (REPD): October 2026 (CSV)', url: 'https://x/a.csv', content_type: 'text/csv' }] } };
   const get = async (url) => (url.endsWith('.csv') ? new TextEncoder().encode(csv).buffer : page);
   const f = await downloadFarms({ get, least: 1 });
