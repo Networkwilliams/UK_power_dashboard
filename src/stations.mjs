@@ -11,34 +11,41 @@ export const GROUP = {
   BATTERY: 'storage', SOLAR: 'solar', COAL: 'other', OIL: 'other', OTHER: 'other', RECIPROCATING: 'gas', CHP: 'gas', TIDAL: 'hydro',
 };
 
-const NOISE = /\b(offshore|onshore|wind|farms?|windfarms?|solar|park|bess|battery|storage|energy|power|station|generation|generator|limited|ltd|plc|unit|bmu|extension|phase|resubmission|the|project|\d+|[a-d])\b/g;
+const NOISE = /\b(offshore|onshore|wind|farms?|windfarms?|solar|park|bess|battery|storage|energy|power|station|generation|generator|limited|ltd|plc|unit|bmu|wf|extension|phase|resubmission|the|project|\d+|[a-d])\b/g;
 export const nameKey = (s) => s.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/windfarm/g, 'wind farm')
   .replace(/[^a-z0-9]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim();
 
 /** Returns a lookup: unit id -> { station, fuel } plus the unplaced ones by id. */
-export function buildIndex(register = [], base = load('stations.json'), manual = load('manual.json'), sites = load('repd-sites.json')) {
+export function buildIndex(register = [], base = load('stations.json'), manual = load('manual.json'), sites = load('repd-sites.json'), fresh = []) {
   const stations = new Map();
   const byUnit = new Map();
   const byPrefix = new Map();
   const add = (s, how) => {
-    const station = { id: s.id, name: tidy(s.name), lon: s.lon, lat: s.lat, fuel: s.fuel, placed: how };
+    const station = { id: s.id, name: how === 'hand' ? s.name : tidy(s.name), lon: s.lon, lat: s.lat, fuel: s.fuel, placed: how };
+    for (const k of ['capacity', 'show', 'building', 'unmetered']) if (s[k]) station[k] = s[k];
     stations.set(s.id, station);
     for (const u of s.units) byUnit.set(u, station);
-    for (const p of new Set([...s.units.map(prefix), ...(s.prefixes ?? [])])) if (p.length >= 4 && !byPrefix.has(p)) byPrefix.set(p, station);
+    // A place set by hand corrects the dictionary's.
+    for (const p of new Set(s.units.map(prefix))) if (p.length >= 4 && (how === 'hand' || !byPrefix.has(p))) byPrefix.set(p, station);
     return station;
   };
   base.forEach((s) => add(s, 'dictionary'));
   manual.forEach((s) => add(s, 'hand'));
 
   // Exact match on the distinctive part of the name AND the same technology.
-  const siteKeys = new Map();
-  for (const [name, fuel, lon, lat] of sites) {
-    const k = nameKey(name);
-    if (k.length < 4) continue;
-    const key = `${fuel}|${k}`;
-    if (!siteKeys.has(key)) siteKeys.set(key, []);
-    siteKeys.get(key).push({ name, fuel, lon, lat });
-  }
+  const keyed = (list) => {
+    const keys = new Map();
+    for (const [name, fuel, lon, lat] of list) {
+      const k = nameKey(name);
+      if (k.length < 4) continue;
+      const key = `${fuel}|${k}`;
+      if (!keys.has(key)) keys.set(key, []);
+      keys.get(key).push({ name, fuel, lon, lat });
+    }
+    return keys;
+  };
+  // The newest planning list wins; the bundled one fills in what it lacks.
+  const siteKeys = new Map([...keyed(sites), ...keyed(fresh)]);
   const units = new Map();
   for (const u of register) {
     if (u.interconnector || u.type === 'I' || String(u.fuel).startsWith('INT')) continue;
@@ -62,7 +69,7 @@ export function buildIndex(register = [], base = load('stations.json'), manual =
     const station = byPrefix.get(prefix(id));
     return station ? { station, fuel: station.fuel, name: station.name, capacity: null } : null;
   };
-  return { find };
+  return { find, always: [...stations.values()].filter((s) => s.show) };
 }
 
 /** Sum units into stations; report generation that could not be placed. */
@@ -86,6 +93,12 @@ export function stationOutput(derived, index) {
     row.mw += u.mw; row.plan += u.plan; row.capacity += hit.capacity ?? 0;
     row.units.push({ id, mw: Math.round(u.mw), plan: Math.round(u.plan), instructed: u.instructed });
     out.set(key, row);
+  }
+  // The big offshore farms stay on the map when they are still, or not yet reporting.
+  for (const s of index.always ?? []) {
+    const key = `${s.id}:${GROUP[s.fuel]}`, row = out.get(key);
+    if (!row) out.set(key, { id: key, name: s.name, lon: s.lon, lat: s.lat, fuel: GROUP[s.fuel], placed: s.placed, mw: 0, plan: 0, capacity: s.capacity, units: [], ...(s.unmetered && { unmetered: true }), ...(s.building && { building: true }) });
+    else row.capacity ||= s.capacity;
   }
   const stations = [...out.values()].map((s) => ({ ...s, mw: Math.round(s.mw), plan: Math.round(s.plan), capacity: Math.round(s.capacity) }));
   stations.sort((a, b) => b.mw - a.mw);

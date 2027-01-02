@@ -51,6 +51,7 @@ const map = new maplibregl.Map({
       cables: { type: 'geojson', data: none },
       stations: { type: 'geojson', data: none, attribution: 'BMRS data © Elexon Limited' },
       landings: { type: 'geojson', data: none },
+      idle: { type: 'geojson', data: none },
       cuts: { type: 'geojson', data: none },
       cities: { type: 'geojson', data: none },
     },
@@ -77,6 +78,8 @@ const map = new maplibregl.Map({
       { id: 'halo', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-blur': 1, 'circle-opacity': 0.42, 'circle-radius': lightSize(3.1, 3.5) } },
       { id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-color': byFuel, 'circle-radius': lightSize(1, 1.3) } },
       { id: 'plugs', type: 'symbol', source: 'landings', layout: { 'icon-image': 'icon-imports', 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 0.9] } },
+      // Not generating: still on the map, but dim, and the first to give way.
+      { id: 'idle', type: 'symbol', source: 'idle', minzoom: 5, layout: { visibility: wall ? 'none' : 'visible', 'icon-image': ['concat', 'off-', ['get', 'fuel']], 'symbol-sort-key': ['-', 0, ['get', 'capacity']], 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 9, 0.95] } },
       // Where badges would overlap, the bigger station wins and the rest stay as lights until you zoom in.
       { id: 'badges', type: 'symbol', source: 'stations', layout: { 'icon-image': ['concat', 'icon-', ['get', 'fuel']], 'symbol-sort-key': ['-', 0, ['get', 'mw']], 'icon-padding': 1, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.46, 45, 0.95], 9, ['interpolate', ['linear'], ['sqrt', ['get', 'mw']], 0, 0.8, 45, 1.5]] } },
       // Biggest first. The smaller ones wait until there is room for them.
@@ -105,6 +108,7 @@ const card = {
   stations: (p) => {
     const s = findStation(p.id);
     if (!s) return '';
+    if (s.mw <= 0) return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.capacity)} at full power</p><p class="quiet">${idleText(s)}</p>`;
     if (s.irish) return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} scheduled now</p><p class="quiet">Click for more</p>`;
     const told = s.units.some((u) => u.instructed);
     return `<b>${esc(s.name)}</b><p style="--c:${COLOUR[s.fuel]}">${icon(s.fuel)}${FUELS[s.fuel]}, ${power(s.mw)} ${s.past ? 'then' : 'now'}</p>
@@ -121,11 +125,13 @@ const card = {
 };
 card.farms = (p) => `<b>${esc(p.name)}</b><p style="--c:${COLOUR.solar}">${icon('solar')}Solar farm, ${Math.round(p.size)} MW at full power</p><p class="quiet">About ${p.mw < 1 ? p.mw.toFixed(1) : Math.round(p.mw)} MW, estimated from the sun and national output</p>`;
 card.carbon = (p) => { const r = snap.carbon?.regions.find((x) => x.id === p.id), name = liveSnap?.carbon?.regions.find((x) => x.id === p.id)?.name; return r ? `<b>${esc(name ?? 'This region')}</b><p>${r.intensity} grams of CO₂ per kWh</p>` : ''; };
+/** Why a station shows no output. */
+const idleText = (s) => (s.unmetered ? 'Nobody publishes its output on its own. It is part of the small wind farms estimate.' : s.building ? 'Still being built.' : s.mw < 0 ? `Charging at ${power(-s.mw)} ${s.past ? 'then' : 'now'}.` : `Not generating ${s.past ? 'then' : 'now'}.`);
 const findStation = (id) => snap?.stations?.list.find((x) => x.id === id) ?? snap?.irishStations?.find((x) => x.id === id);
 card.cities = (p) => { const c = cities.find((x) => x.id === p.id); return c ? `<b>${esc(c.name)}</b><p>Using about ${roughly(c.mw)} ${snap.replay ? 'then' : 'now'}</p><p class="quiet">An estimate. Click for more</p>` : ''; };
-card.badges = card.stations;
+card.badges = card.idle = card.stations;
 card.plugs = card['cables-hit'];
-const HIT = ['cuts', 'cities', 'badges', 'plugs', 'stations', 'cables-hit', 'farms', 'lines-hit', 'carbon'];
+const HIT = ['cuts', 'cities', 'badges', 'plugs', 'stations', 'idle', 'cables-hit', 'farms', 'lines-hit', 'carbon'];
 const inspect = (e) => {
   const hits = map.queryRenderedFeatures(e.point, { layers: HIT });
   const hit = HIT.map((id) => hits.find((f) => f.layer.id === id)).find(Boolean);
@@ -138,8 +144,9 @@ map.on('mousemove', inspect);
 map.on('click', (e) => {
   const town = !wall && map.queryRenderedFeatures(e.point, { layers: ['cities'] })[0];
   if (town) { popup.remove(); return openCity(town.properties.id); }
-  const hit = map.queryRenderedFeatures(e.point, { layers: ['badges', 'stations'] })[0], s = hit && findStation(hit.properties.id);
-  if (!s || wall) return inspect(e);
+  const hit = map.queryRenderedFeatures(e.point, { layers: ['badges', 'stations', 'idle'] })[0], s = hit && findStation(hit.properties.id);
+  // With no units of its own there is no history to open.
+  if (!s || wall || (s.units && !s.units.length && !s.past)) return inspect(e);
   popup.remove(); stationPage.show(s);
 });
 
@@ -149,7 +156,7 @@ let detail = null;
 $('layers').addEventListener('change', (e) => {
   const { layer } = e.target.dataset;
   if (layer === 'detail') detail?.set(e.target.checked);
-  const parts = { stations: ['stations', 'halo', 'badges', 'plugs'], cuts: ['cuts'], cities: ['cities'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
+  const parts = { stations: ['stations', 'halo', 'badges', 'plugs', 'idle'], cuts: ['cuts'], cities: ['cities'], flow: ['lines-glow', 'links'], sky: ['sky', 'farms'], carbon: ['carbon', 'carbon-edge'] }[layer] ?? [];
   if (layer === 'cities') document.body.classList.toggle('cities-on', e.target.checked);
   if (layer === 'carbon') $('carbon-key').hidden = !e.target.checked || wall;
   for (const id of parts) map.setLayoutProperty(id, 'visibility', e.target.checked ? 'visible' : 'none');
@@ -396,6 +403,7 @@ function render() {
   $('notice').hidden = !warn;
   if (warn) $('notice').textContent = `Notice from the control room: ${warn.type.toLowerCase()}, ${clock(warn.from)} to ${clock(warn.to)}.`;
   map.getSource('stations').setData(points([...(snap.stations?.list ?? []), ...(snap.irishStations ?? [])].filter((s) => s.mw > 0), (s) => ({ id: s.id, mw: s.mw, fuel: s.fuel })));
+  map.getSource('idle').setData(points((snap.stations?.list ?? []).filter((s) => s.mw <= 0 && s.capacity >= 40 && s.fuel !== 'other'), (s) => ({ id: s.id, fuel: s.fuel, capacity: s.capacity })));
   map.getSource('cuts').setData(points(snap.cuts ?? [], ({ lat, lon, ...p }) => p));
   map.getSource('cables').setData(lines(snap.interconnectors ?? [], (c) => [c.at, c.far], (c) => ({ name: c.name, country: c.country, mw: c.mw })));
   map.getSource('landings').setData(points((snap.interconnectors ?? []).map((c) => ({ ...c, lon: c.at[0], lat: c.at[1] })), (c) => ({ name: c.name, country: c.country, mw: c.mw })));

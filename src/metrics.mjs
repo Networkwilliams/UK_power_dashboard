@@ -22,7 +22,7 @@ export function metrics(snap, status, extra = {}) {
   gauge('gbgrid_system_price_gbp_per_mwh', 'Latest settled system price.', [[{}, snap.price?.gbpPerMWh]]);
   gauge('gbgrid_carbon_intensity_grams', 'Forecast carbon intensity, gCO2 per kWh.', (snap.carbon?.regions ?? []).map((r) => [{ region: r.name }, r.intensity]));
   gauge('gbgrid_wind_turned_down_megawatts', 'Wind held below plan by NESO instructions.', [[{}, snap.stations?.turnedDownWind]]);
-  gauge('gbgrid_station_megawatts', 'Derived station output.', (snap.stations?.list ?? []).map((s) => [{ station: s.name, id: s.id, fuel: s.fuel }, s.mw]));
+  gauge('gbgrid_station_megawatts', 'Derived station output.', (snap.stations?.list ?? []).filter((s) => !s.unmetered).map((s) => [{ station: s.name, id: s.id, fuel: s.fuel }, s.mw]));
   gauge('gbgrid_unplaced_megawatts', 'Output from units with no known location.', [[{}, snap.stations?.unplacedMw]]);
   gauge('gbgrid_market_price_gbp_per_mwh', 'Latest short-term market price.', [[{}, extra.market]]);
   gauge('gbgrid_forecast_megawatts', 'NESO forecast for the coming hour.', Object.entries(extra.forecast ?? {}).map(([what, v]) => [{ what }, v]));
