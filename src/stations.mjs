@@ -11,6 +11,9 @@ export const GROUP = {
   BATTERY: 'storage', SOLAR: 'solar', COAL: 'other', OIL: 'other', OTHER: 'other', RECIPROCATING: 'gas', CHP: 'gas', TIDAL: 'hydro',
 };
 
+/** Closed for good, though their units still send empty plans. */
+const CLOSED = /^(Hinkley Point B|Dungeness B|Hunterston|Baglan Bay|Barking|Fiddlers Ferry)/;
+
 const NOISE = /\b(offshore|onshore|wind|farms?|windfarms?|solar|park|bess|battery|storage|energy|power|station|generation|generator|limited|ltd|plc|unit|bmu|wf|extension|phase|resubmission|the|project|\d+|[a-d])\b/g;
 export const nameKey = (s) => s.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/windfarm/g, 'wind farm')
   .replace(/[^a-z0-9]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim();
@@ -52,7 +55,7 @@ export function buildIndex(register = [], base = load('stations.json'), manual =
     let station = byUnit.get(u.id) ?? byPrefix.get(prefix(u.id));
     const named = `${u.name ?? ''}`;
     const fuel = u.fuel && u.fuel !== 'OTHER' ? u.fuel
-      : /\b(bess|battery|storage)\b/i.test(named) ? 'BATTERY' : /\bsolar\b/i.test(named) ? 'SOLAR' : u.fuel ?? station?.fuel ?? null;
+      : /\b(bess|battery|storage)\b/i.test(named) ? 'BATTERY' : /\bsolar\b/i.test(named) ? 'SOLAR' : (station?.placed === 'hand' ? station.fuel : null) ?? u.fuel ?? station?.fuel ?? null;
     if (!station && fuel && u.name) {
       const hits = siteKeys.get(`${fuel}|${nameKey(u.name)}`) ?? [];
       const spread = hits.some((h) => Math.abs(h.lat - hits[0]?.lat) > 0.2 || Math.abs(h.lon - hits[0]?.lon) > 0.3);
@@ -69,7 +72,10 @@ export function buildIndex(register = [], base = load('stations.json'), manual =
     const station = byPrefix.get(prefix(id));
     return station ? { station, fuel: station.fuel, name: station.name, capacity: null } : null;
   };
-  return { find, always: [...stations.values()].filter((s) => s.show) };
+  // Generators of 30 MW and up that still have no place on the map: the list to work through.
+  const gaps = register.filter((u) => ['T', 'E'].includes(u.type) && u.capacity >= 30 && !units.get(u.id)?.station && !u.interconnector)
+    .map((u) => ({ id: u.id, name: u.name, fuel: u.fuel, mw: u.capacity })).sort((a, b) => b.mw - a.mw);
+  return { find, gaps, always: [...stations.values()].filter((s) => s.show) };
 }
 
 /** Sum units into stations; report generation that could not be placed. */
@@ -100,7 +106,7 @@ export function stationOutput(derived, index) {
     if (!row) out.set(key, { id: key, name: s.name, lon: s.lon, lat: s.lat, fuel: GROUP[s.fuel], placed: s.placed, mw: 0, plan: 0, capacity: s.capacity, units: [], ...(s.unmetered && { unmetered: true }), ...(s.building && { building: true }) });
     else row.capacity ||= s.capacity;
   }
-  const stations = [...out.values()].map((s) => ({ ...s, mw: Math.round(s.mw), plan: Math.round(s.plan), capacity: Math.round(s.capacity) }));
+  const stations = [...out.values()].filter((s) => s.mw || !CLOSED.test(s.name)).map((s) => ({ ...s, mw: Math.round(s.mw), plan: Math.round(s.plan), capacity: Math.round(s.capacity) }));
   stations.sort((a, b) => b.mw - a.mw);
   unplaced.sort((a, b) => b.mw - a.mw);
   return { stations, unplaced, turnedDownWind: Math.round(turnedDownWind) };
